@@ -16,6 +16,7 @@
 	 * necessarily the last one sent.
 	 */
 	import { api, humanMessage } from '$lib/api.js';
+	import { connectivity } from '$lib/connectivity.svelte.js';
 	import { app, projectName, clockOf } from '$lib/stores.svelte.js';
 	import { focusOnMount } from '$lib/focus.js';
 	import { t, tag } from '$lib/i18n.svelte.js';
@@ -742,6 +743,7 @@
 			<textarea
 				class="title"
 				rows="1"
+				readonly={connectivity.out}
 				use:focusOnMount
 				use:grow={content}
 				bind:value={content}
@@ -763,6 +765,7 @@
 				id="description"
 				class="description"
 				rows="1"
+				readonly={connectivity.out}
 				use:grow={description}
 				bind:value={description}
 				onblur={saveDescription}
@@ -793,6 +796,7 @@
 
 			<form onsubmit={addSubtask}>
 				<input
+					readonly={connectivity.out}
 					bind:value={newSubtask}
 					onpaste={onPasteSubtasks}
 					use:focusIf={shown.subtasks}
@@ -909,6 +913,7 @@
 			<form onsubmit={addComment}>
 				<textarea
 					rows="2"
+					readonly={connectivity.out}
 					bind:value={newComment}
 					use:focusIf={shown.comments}
 					placeholder={t('detail.writeComment')}

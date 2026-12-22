@@ -24,7 +24,17 @@
 	// `people` er dem, et `@` kan betyde: dem, noten kan deles med. Givet ind frem
 	// for hentet her, fordi siden allerede har listen — den står i delepanelet — og
 	// to hentninger af den samme liste er to, der kan blive uenige.
-	let { note, notes = [], people = [], onchange, onsave, onopennote } = $props();
+	let {
+		note,
+		notes = [],
+		people = [],
+		// Kan læses og ikke skrives i: der er intet sted at gemme det. Links og
+		// billeder kan stadig åbnes.
+		readonly = false,
+		onchange,
+		onsave,
+		onopennote
+	} = $props();
 
 	let editor;
 	// Forslagslisten, så tastaturvalget kan rulle den frem.
@@ -763,7 +773,7 @@
 			copyError = '';
 			return;
 		}
-		colourCode();
+		if (!readonly) colourCode();
 	}
 
 	// --- billedet i fuld størrelse ------------------------------------------------
@@ -985,6 +995,7 @@
 		document.queryCommandState('insertOrderedList');
 
 	function onkeydown(event) {
+		if (readonly) return;
 		// The suggestion list owns the arrows and return while it is open, the way
 		// every other completion does. Escape closes it without choosing.
 		if (suggestions.length) {
@@ -1105,6 +1116,7 @@
 	let uploading = $state(false);
 
 	function onpaste(event) {
+		if (readonly) return;
 		// Filer først. Et skærmbillede i udklipsholderen kommer med som en fil og
 		// som ingenting andet, så hvis der er en, er det den, der skal ind.
 		const files = event.clipboardData?.files ?? [];
@@ -1131,12 +1143,14 @@
 	 * egen nyttelast og skal falde igennem til den, der lyttede efter den.
 	 */
 	function ondragover(event) {
+		if (readonly) return;
 		if (!event.dataTransfer?.types?.includes('Files')) return;
 		event.preventDefault();
 		dropping = true;
 	}
 
 	function ondrop(event) {
+		if (readonly) return;
 		const files = event.dataTransfer?.files ?? [];
 		dropping = false;
 		if (!files.length) return;
@@ -1152,7 +1166,7 @@
 	     collapses the selection first, so the format lands on nothing — the button
 	     appears to do nothing at all, which is how it read the first time. -->
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	<div class="toolbar" onmousedown={(e) => e.preventDefault()}>
+	<div class="toolbar" inert={readonly} onmousedown={(e) => e.preventDefault()}>
 		<div class="styles">
 			<button
 				class="aa"
@@ -1252,8 +1266,9 @@
 			aria-label={t('notes.source')}
 			spellcheck="false"
 			value={source}
+			{readonly}
 			oninput={sourceChanged}
-			onblur={() => onsave?.()}
+			onblur={() => !readonly && onsave?.()}
 		></textarea>
 	{/if}
 	<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -1261,13 +1276,15 @@
 		class="page"
 		class:hidden={asSource}
 		bind:this={editor}
-		contenteditable="true"
+		contenteditable={readonly ? 'false' : 'true'}
+		aria-readonly={readonly}
 		role="textbox"
 		aria-multiline="true"
 		aria-label={t('notes.body')}
 		spellcheck="true"
 		oninput={changed}
 		onblur={() => {
+			if (readonly) return;
 			colourCode();
 			onsave?.();
 		}}
@@ -1491,6 +1508,10 @@
 		flex-direction: column;
 		min-height: 0;
 		flex: 1;
+	}
+
+	.toolbar[inert] {
+		opacity: 0.45;
 	}
 
 	.toolbar {

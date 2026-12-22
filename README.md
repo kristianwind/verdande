@@ -88,8 +88,8 @@ and an MCP endpoint so Claude can work your task list directly.
 - **Recurring tasks** as RRULE (RFC 5545), reminders, comments and attachments.
 - **Standards, not homegrown formats.** iCalendar and CalDAV, ICS feeds, OAuth2 with
   PKCE, OpenAPI 3.1, MCP, Web Push, Argon2id.
-- **A PWA that works on a phone**, installable, with swipe gestures and offline
-  reading of what it has already cached.
+- **A PWA that works on a phone**, installable, with swipe gestures. Everything
+  can be read with no network, from a copy on the device; changing things needs one.
 
 ## What works today
 

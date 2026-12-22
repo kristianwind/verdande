@@ -23,24 +23,27 @@ export class ApiError extends Error {
 }
 
 import { t } from './i18n.svelte.js';
-import { connectivity, sleepOrOnline } from './connectivity.svelte.js';
+import { RIDE_OUT_MS, connectivity, sleepOrOnline } from './connectivity.svelte.js';
+import { FilterError, answerable } from './local/answer.js';
+import { copy } from './local/copy.js';
 import { apiURL, appSession, authorize, deviceName, isNativeApp } from './platform.js';
-
-/**
- * How long a request keeps retrying a network failure before giving up.
- *
- * This is the whole of the "offline" feature and its whole limit: it rides out a
- * blip of a few seconds so a save is not lost to it, and then — because the app is
- * a live view of a shared list, not a local database — it stops and says so rather
- * than holding an edit for a network that is not coming back. Fifteen seconds is
- * long enough for a handover or a tunnel and short enough that a real outage fails
- * while the user is still looking at what they did.
- */
-const RETRY_WINDOW_MS = 15000;
 
 /** Backoff between attempts: 0.5s, 1s, 2s, then 3s, capped. A waiting sleep also
  *  wakes the instant the OS reports a link again, so most blips end on the first. */
 const backoff = (attempt) => Math.min(500 * 2 ** attempt, 3000);
+
+/** How long a read waits for an answer to begin before the copy is used instead. */
+const SLOW_MS = 5000;
+
+/**
+ * True for an answer that did not come from verdande: a proxy or a tunnel in front
+ * of it, saying in HTML that there is nobody behind it. To the person it is the same
+ * thing as no network, and it is treated as that.
+ */
+function fromGateway(res) {
+	const gateway = [502, 503, 504].includes(res.status) || (res.status >= 520 && res.status <= 530);
+	return gateway && !(res.headers.get('content-type') ?? '').includes('json');
+}
 
 /**
  * Runs `send` (a fetch), retrying only network failures for a short window.
@@ -50,25 +53,36 @@ const backoff = (attempt) => Math.min(500 * 2 ** attempt, 3000);
  * a 400 just asks the same wrong question again. An abort is the caller changing
  * its mind (a superseded search), so it is left to propagate.
  *
+ * The window counts from when the trouble began, not from this call: a change made
+ * a minute into an outage is told so at once instead of after another fifteen
+ * seconds of looking as if it had been saved.
+ *
  * Retrying is not free of risk: a create whose request reached the server but whose
  * response was lost would be made twice. For a drop of seconds that is rare, and the
  * alternative — losing the save every time the network hiccups — is the thing this
- * exists to stop. A server-side idempotency key would remove even that; it is a
- * larger change noted for later.
+ * exists to stop. A server-side idempotency key would remove even that; it comes
+ * with changing things offline.
  */
-async function withRetry(send, noRetry = false) {
-	const deadline = Date.now() + (noRetry ? 0 : RETRY_WINDOW_MS);
+async function withRetry(send, { once = false, onFailed } = {}) {
 	let attempt = 0;
+	let began = connectivity.since;
 	for (;;) {
 		try {
 			const res = await send();
-			connectivity.reachable();
+			if (!fromGateway(res)) connectivity.reachable();
 			return res;
 		} catch (e) {
 			if (e?.name === 'AbortError') throw e;
-			if (Date.now() >= deadline) {
+			const failed = new ApiError(0, 'offline', 'ingen forbindelse');
+			// The caller draws its own conclusions. See local/sync.svelte.js.
+			if (once) throw failed;
+			if (await onFailed?.(attempt)) throw failed;
+			// Held on to here as well: others getting through starts the shared clock
+			// over, and this one may be failing for a reason of its own.
+			began ||= Date.now();
+			if (connectivity.out || Date.now() - began >= RIDE_OUT_MS) {
 				connectivity.lost();
-				throw new ApiError(0, 'offline', 'ingen forbindelse');
+				throw failed;
 			}
 			connectivity.retrying();
 			await sleepOrOnline(backoff(attempt++));
@@ -166,8 +180,16 @@ async function request(method, path, body, options = {}) {
 
 	// Retries a network failure for a few seconds so a short drop does not lose the
 	// call; `withRetry` turns an exhausted window into the same `offline` error the
-	// app already handles. `options.noRetry` opts a call out — used by nothing yet.
-	const res = await withRetry(() => fetch(apiURL(path), init), options.noRetry);
+	// app already handles.
+	const res = await withRetry(async () => {
+		const res = await fetch(apiURL(path), init);
+		// Only a read. A write that a proxy gave up on may have gone through, and is
+		// not something to send again unasked.
+		if (method === 'GET' && fromGateway(res)) throw new TypeError('no server behind the proxy');
+		options.onAnswer?.();
+		return res;
+	}, options);
+	if (method !== 'GET' && res.ok) changed();
 
 	if (res.status === 204) return null;
 
@@ -192,7 +214,96 @@ async function request(method, path, body, options = {}) {
 	return payload;
 }
 
-const get = (path, options) => request('GET', path, undefined, options);
+/** Told after every change that went through. The copy is a step behind until it has
+ *  been fetched. */
+let changed = () => {};
+export const onChanged = (fn) => (changed = fn);
+
+/** Answers worth having again although the copy cannot work them out. Exact paths,
+ *  so what is shown is an answer to what was asked. */
+const KEPT = /^\/(auth\/setup|notifications|calendar|calendar\/events\?.*)$/;
+
+/**
+ * What this device can say on its own, or undefined.
+ *
+ * Without a complete copy it is always undefined, and everything is as it was
+ * before there was one: the app waits for the server and says when it is not there.
+ */
+async function ownAnswer(path) {
+	try {
+		return KEPT.test(path) ? await copy.kept(path) : await copy.answer(path);
+	} catch (e) {
+		if (e instanceof FilterError) {
+			throw new ApiError(422, 'validation_failed', e.message, { query: e.message });
+		}
+		return undefined;
+	}
+}
+
+/**
+ * A read: the server when it can be reached, and this device's copy when it cannot.
+ *
+ * The server first, also though the copy is quicker. The copy is worked out by a
+ * second implementation of every list, and this way a difference between the two can
+ * only ever show while there is nothing better to show.
+ *
+ * It does not take fifteen seconds to give up on a read the way it does on a save:
+ * nothing is lost by turning to the copy early, and the page is loaded again when
+ * the server is back.
+ */
+function get(path, options = {}) {
+	const keeps = KEPT.test(path);
+	if (!keeps && !answerable(path)) return request('GET', path, undefined, options);
+
+	return new Promise((resolve, reject) => {
+		const stop = new AbortController();
+		options.signal?.addEventListener('abort', () => stop.abort());
+		let settled = false;
+		let timer;
+		const settle = (how) => (what) => {
+			settled = true;
+			clearTimeout(timer);
+			how(what);
+		};
+
+		/** Settles it from the copy, and says whether it could. */
+		const standIn = async () => {
+			if (settled) return true;
+			let own;
+			try {
+				own = await ownAnswer(path);
+			} catch (e) {
+				if (!settled) settle(reject)(e);
+				stop.abort();
+				return true;
+			}
+			if (settled) return true;
+			if (own === undefined) return false;
+			settle(resolve)(own);
+			connectivity.lost();
+			stop.abort();
+			return true;
+		};
+
+		const ask = async () => {
+			if (connectivity.isLost && (await standIn())) return;
+			timer = setTimeout(standIn, SLOW_MS);
+			try {
+				const answer = await request('GET', path, undefined, {
+					signal: stop.signal,
+					onAnswer: () => clearTimeout(timer),
+					// The second time, unless the machine itself says it has no route.
+					onFailed: async (attempt) => (attempt > 0 || !navigator.onLine) && standIn()
+				});
+				if (keeps) copy.keep(path, answer).catch(() => {});
+				if (!settled) settle(resolve)(answer);
+			} catch (e) {
+				if (!settled) settle(reject)(e);
+			}
+		};
+		ask();
+	});
+}
 const post = (path, body, options) => request('POST', path, body ?? {}, options);
 const patch = (path, body) => request('PATCH', path, body);
 const put = (path, body) => request('PUT', path, body);
@@ -210,6 +321,7 @@ async function upload(path, file, field = 'file') {
 	const res = await withRetry(() =>
 		fetch(apiURL(path), authorize({ method: 'POST', body: form }))
 	);
+	if (res.ok) changed();
 
 	const text = await res.text();
 	let payload = null;
@@ -450,6 +562,28 @@ export const api = {
 	// that checked it on the way in, so the two cannot disagree about it.
 	oauthRequest: (query) => get(`/oauth/request${query}`),
 	oauthApprove: (query, approve) => post('/oauth/approve', { query, approve }),
+
+	// --- this device's copy (see local/sync.svelte.js)
+	// Given up on as soon as a page would have been: it is also how the app finds out
+	// that the server is back, and "back" has to mean quick enough to use.
+	sync: async (since, lists) => {
+		const stop = new AbortController();
+		const timer = setTimeout(() => stop.abort(), SLOW_MS);
+		const query = new URLSearchParams();
+		if (since) query.set('since', since);
+		if (lists) query.set('lists', lists);
+		try {
+			return await request('GET', `/sync?${query}`, undefined, {
+				once: true,
+				signal: stop.signal,
+				onAnswer: () => clearTimeout(timer)
+			});
+		} catch (e) {
+			throw e?.name === 'AbortError' ? new ApiError(0, 'offline', 'for langsom') : e;
+		} finally {
+			clearTimeout(timer);
+		}
+	},
 
 	// --- live sync, for the app (see stores.svelte.js)
 	wsTicket: () => post('/ws-ticket'),

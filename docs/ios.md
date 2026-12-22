@@ -18,6 +18,7 @@ it with `/api/v1/ping`, and then signs in there.
 | Live sync | WebSocket with the cookie | WebSocket opened with a one-use ticket (`POST /ws-ticket`) |
 | Pictures and downloads | plain `<img>` and links | fetched with the token and shown from a blob (`nativemedia.js`) |
 | Service worker, Web Push | yes | no — WKWebView has neither |
+| With no network | opened by the service worker, read from the device's own copy | opened by the app, read from the same kind of copy |
 | Passkeys | yes | not yet — a passkey is bound to the server's domain |
 | Creating the first account | yes | no — done in a browser, then sign in from the app |
 

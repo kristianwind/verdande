@@ -217,3 +217,46 @@ test('en note med et billede gemmer stien, ikke blob-adressen, når den redigere
 	expect(after.body).toContain(`](${saved.url})`);
 	expect(after.body).not.toContain('blob:');
 });
+
+/**
+ * The app opened where there is no network. It has no service worker and needs none:
+ * the interface is in the app, and what it shows is in the phone's own copy. Signing
+ * out takes that copy with it, also when the server never hears about it.
+ */
+test('appen kan åbnes og læses uden net, og log ud tømmer den', async ({ page }) => {
+	const call = await signedInApp(page);
+	const note = await call('POST', '/notes', { body: '# Fra telefonen\n\nLæst i toget' });
+
+	await page.goto('/noter');
+	await expect(page.getByRole('button', { name: /Fra telefonen/ }).first()).toBeVisible();
+	const held = () =>
+		page.evaluate(
+			(id) =>
+				new Promise((resolve) => {
+					const req = indexedDB.open('verdande');
+					req.onsuccess = () => {
+						const tx = req.result.transaction(['notes', 'about']);
+						const row = tx.objectStore('notes').get(id);
+						const state = tx.objectStore('about').get('state');
+						tx.oncomplete = () => {
+							req.result.close();
+							resolve(!!row.result && !!state.result?.whole);
+						};
+					};
+				}),
+			note.id
+		);
+	await expect.poll(held).toBe(true);
+
+	await page.route(`${SERVER}/**`, (route) => route.abort());
+	await page.reload();
+	await page.getByRole('button', { name: /Fra telefonen/ }).first().click();
+	await expect(page.getByRole('textbox', { name: 'Notens tekst' })).toContainText('Læst i toget');
+	await expect(page.locator('.netstatus')).toContainText('Ingen forbindelse · hentet');
+
+	await page.getByRole('button', { name: /Log ud/ }).click();
+	await page.getByRole('button', { name: /Tryk igen for at logge ud/ }).click();
+	await expect(page.getByRole('navigation', { name: 'Hovedmenu' })).toHaveCount(0);
+	expect(await held()).toBe(false);
+	await call('DELETE', `/notes/${note.id}`);
+});

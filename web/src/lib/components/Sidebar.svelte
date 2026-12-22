@@ -1,5 +1,7 @@
 <script>
 	import { app, sidebar, projectName } from '$lib/stores.svelte.js';
+	import { sync } from '$lib/local/sync.svelte.js';
+	import { isNativeApp } from '$lib/platform.js';
 	import { api } from '$lib/api.js';
 	import { clearBadge } from '$lib/badge.js';
 	import { TASK, PROJECT, GROUP, NOTE, startDrag, carries, dragged, accept } from '$lib/dnd.js';
@@ -31,16 +33,25 @@
 	}
 
 	async function signOut() {
-		await api.logout();
+		try {
+			await api.logout();
+		} catch (e) {
+			// The app drops its session either way. A browser's is a cookie only the
+			// server can take back, and saying "signed out" would not be true.
+			if (e?.code === 'offline' && !isNativeApp()) {
+				app.toast(t('net.cannotSignOut'));
+				return;
+			}
+		}
 		// Mærket på ikonet er den forriges ulæste. Det står i Dock'en, også når
 		// ingen er logget ind, så det skal væk sammen med resten af dem.
 		clearBadge();
-		// Empty the offline data cache before leaving: the service worker keeps the
-		// last-seen task and note lists so a network drop does not blank the app, and
-		// the next person to sign in on this browser must not find them.
+		// This device's copy of the tasks and notes, and the pictures the service
+		// worker has kept: the next person to sign in here must not find them.
+		await sync.stop();
 		try {
-			navigator.serviceWorker?.controller?.postMessage({ type: 'clear-api-cache' });
-			await caches?.delete('verdande-api');
+			navigator.serviceWorker?.controller?.postMessage({ type: 'clear-files' });
+			await caches?.delete('verdande-files');
 		} catch {
 			// No service worker / no Cache API (older browser, private mode): nothing
 			// was cached, so nothing to clear.

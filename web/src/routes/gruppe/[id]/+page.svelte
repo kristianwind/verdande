@@ -12,8 +12,10 @@
 	 * projects answers is what is left.
 	 */
 	import { page } from '$app/stores';
+	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { api, humanMessage } from '$lib/api.js';
+	import { connectivity } from '$lib/connectivity.svelte.js';
 	import { app, projectName } from '$lib/stores.svelte.js';
 	import { colorVar } from '$lib/colors.js';
 	import { focusOnMount } from '$lib/focus.js';
@@ -27,6 +29,7 @@
 	let id = $derived($page.params.id);
 
 	$effect(() => {
+		connectivity.restored; // Loaded again when the server is back.
 		load(id);
 	});
 
@@ -44,13 +47,13 @@
 
 	async function load(groupId) {
 		if (!groupId) return;
-		status = 'loading';
+		if (untrack(() => group?.id) !== groupId) status = 'loading';
 		try {
 			const r = await api.getProjectGroup(groupId);
 			group = r.group;
 			projects = r.projects;
 			attachments = r.attachments;
-			description = r.group.description ?? '';
+			if (!editing) description = r.group.description ?? '';
 			status = 'ready';
 		} catch (e) {
 			group = null;

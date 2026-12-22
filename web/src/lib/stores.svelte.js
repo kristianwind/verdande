@@ -13,7 +13,8 @@
 
 import { MediaQuery, SvelteMap } from 'svelte/reactivity';
 import { untrack } from 'svelte';
-import { api, ApiError, humanMessage } from './api.js';
+import { api, ApiError, humanMessage, onChanged } from './api.js';
+import { sync } from './local/sync.svelte.js';
 import { i18n, t } from './i18n.svelte.js';
 import { appSession, isNativeApp } from './platform.js';
 
@@ -367,6 +368,7 @@ class AppState {
 		try {
 			this.user = await api.me();
 			this.unreachable = false;
+			sync.start(this.user);
 			// The interface's language follows the account, so it is set the moment
 			// the session is known — before anything has drawn a string.
 			i18n.set(this.user.locale);
@@ -382,6 +384,8 @@ class AppState {
 			this.loadNotifications();
 		} catch (e) {
 			this.user = null;
+			// The session is gone, so what it could see goes too.
+			if (e?.status === 401) sync.stop();
 			// `offline` is the one code the request layer makes up itself: it is what
 			// is thrown when the retry window ran out without any status ever
 			// arriving. A 401 is the server answering, and that is a real sign-out.
@@ -392,6 +396,32 @@ class AppState {
 			// en instans, der ikke har nogen.
 			await shape;
 			this.loading = false;
+		}
+	}
+
+	/**
+	 * The server is back: what the shell shows is asked for again. The pages do the
+	 * same for themselves, by reading `connectivity.restored`.
+	 */
+	async refresh() {
+		this.#reconnectDelay = 1000;
+		this.connect();
+		this.loadNotifications();
+		this.labelsChanged++;
+		try {
+			const [user, { projects }, { groups }, { people }] = await Promise.all([
+				api.me(),
+				api.listProjects(),
+				api.listProjectGroups(),
+				api.people()
+			]);
+			Object.assign(this, { user, projects, groups, people });
+		} catch (e) {
+			// Signed out somewhere else while there was no network to hear it over.
+			if (e?.status === 401) {
+				this.user = null;
+				sync.stop();
+			}
 		}
 	}
 
@@ -419,6 +449,8 @@ class AppState {
 		socket.onopen = () => {
 			this.connected = true;
 			this.#reconnectDelay = 1000;
+			// Whatever was said while it was closed was said to nobody.
+			sync.soon();
 		};
 		socket.onmessage = (event) => {
 			try {
@@ -477,6 +509,7 @@ class AppState {
 	/** Applies a change made by somebody else. */
 	#applyRemote(event) {
 		const task = event.payload;
+		sync.soon();
 		switch (event.type) {
 			// Beskeder kommer på personens egen kanal, ikke projektets: en note delt
 			// med én person hører ikke til noget projekt, og der er intet rum at
@@ -1191,6 +1224,7 @@ function truncate(text, max = 40) {
 }
 
 export const app = new AppState();
+onChanged(() => sync.soon());
 
 /**
  * How wide the sidebar is, and whether it is showing at all.

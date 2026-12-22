@@ -15,6 +15,7 @@
 	 * A week that straddles the 31st and the 1st has both days in the same row.
 	 */
 	import { api } from '$lib/api.js';
+	import { connectivity } from '$lib/connectivity.svelte.js';
 	import { app, upcomingView, UPCOMING_DAYS } from '$lib/stores.svelte.js';
 	import { TASK, startDrag, carries, dragged, accept } from '$lib/dnd.js';
 	import TaskRow from '$lib/components/TaskRow.svelte';
@@ -28,6 +29,7 @@
 	// choosing a longer horizon reload, rather than extending the strip with days
 	// nobody asked the server about.
 	$effect(() => {
+		connectivity.restored; // Loaded again when the server is back.
 		if (upcomingView.mode !== 'list') return;
 		api.upcoming(upcomingView.days).then((data) => {
 			days = data.days;

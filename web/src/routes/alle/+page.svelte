@@ -14,6 +14,7 @@
 	 * and a second copy of that order on the server is one that drifts.
 	 */
 	import { api } from '$lib/api.js';
+	import { connectivity } from '$lib/connectivity.svelte.js';
 	import { app, projectName } from '$lib/stores.svelte.js';
 	import { colorVar } from '$lib/colors.js';
 	import TaskRow from '$lib/components/TaskRow.svelte';
@@ -64,6 +65,7 @@
 	}
 
 	$effect(() => {
+		connectivity.restored; // Loaded again when the server is back.
 		api.allTasks().then((data) => {
 			app.tasks = data.tasks;
 			truncated = data.truncated;
