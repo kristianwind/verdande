@@ -1870,7 +1870,7 @@
 	   there is no hover to reveal them. */
 	@media (hover: hover) {
 		.row:hover {
-			background: var(--surface-sunken);
+			background: color-mix(in srgb, var(--ink) 4%, transparent);
 		}
 	}
 
@@ -1975,6 +1975,8 @@
 	}
 
 	.filed-name {
+		/* Its baseline and not the icon's bottom edge is what lines up with the text. */
+		align-self: baseline;
 		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;

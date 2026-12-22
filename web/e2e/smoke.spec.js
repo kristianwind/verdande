@@ -4402,6 +4402,36 @@ test('notelisten grupperer favoritter og datoer, også i arkivet', async ({ page
 	expect(trouble).toEqual([]);
 });
 
+/** To linjer pr. note: hvor den hører til står der kun, når det siger noget. */
+test('en note viser sit projekt i listen, og en uden projekt viser ingenting', async ({ page }) => {
+	const trouble = watchForTrouble(page);
+	await page.goto('/noter');
+	await page.evaluate(async () => {
+		const call = async (path, body) =>
+			(
+				await fetch('/api/v1' + path, {
+					method: 'POST',
+					credentials: 'include',
+					headers: { 'Content-Type': 'application/json', 'Sec-Fetch-Site': 'same-origin' },
+					body: JSON.stringify(body)
+				})
+			).json();
+		const project = await call('/projects', { name: 'Listeprojekt' });
+		await call('/notes', { body: '# Lagt til side\n\nMed projekt.\n', project_id: project.id });
+		await call('/notes', { body: '# Uden sted\n\n```\nssh vært\n```\n' });
+	});
+	await page.reload();
+
+	const row = (title) => page.locator('.notes button.row').filter({ hasText: title }).first();
+	await expect(row('Lagt til side').locator('.filed')).toHaveText('Listeprojekt');
+	await expect(row('Uden sted')).toBeVisible();
+	await expect(row('Uden sted').locator('.filed')).toHaveCount(0);
+	// Koden, men ikke hegnet om den.
+	await expect(row('Uden sted').locator('.snippet')).toHaveText('ssh vært');
+
+	expect(trouble).toEqual([]);
+});
+
 /**
  * Et projekts kalender kan vises som en uge.
  *
@@ -5930,7 +5960,8 @@ test('the verdande door is unaffected by the urd one', async ({ page }) => {
 
 	const brand = page.getByRole('navigation', { name: /Hovedmenu|Main menu/ }).locator('.brand');
 	await expect(brand.locator('.name')).toHaveText('verdande');
-	await expect(brand.locator('.rune')).toHaveText('\u16B9');
+	await expect(brand.locator('.logo')).toBeVisible();
+	await expect(brand.locator('.rune')).toHaveCount(0);
 	await expect(page).toHaveTitle(/· verdande$/);
 
 	expect(trouble).toEqual([]);
