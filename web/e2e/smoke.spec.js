@@ -6293,9 +6293,13 @@ test('det, man var ved at skrive, bliver gemt, når opgaven lukkes med Escape', 
 test('Ny opgave folder feltet ud, og et klik rammer det, der blev sigtet på', async ({ page }) => {
 	const trouble = watchForTrouble(page);
 	await page.goto('/');
+	// Et projekt for sig: på I dag ligger rækken under skærmkanten, når de andre
+	// prøver har fyldt listen, og så rammer musen ingenting.
+	const projekt = await apiCall(page, 'POST', '/projects', { name: 'Sigtet på' });
+	await page.goto('/projekt/' + projekt.id);
 	const box = page.getByLabel('Ny opgave');
 	for (const navn of ['nummer et', 'nummer to', 'nummer tre']) {
-		await box.fill(`${navn} i dag`);
+		await box.fill(navn);
 		await box.press('Enter');
 		await expect(page.getByText(navn, { exact: true })).toBeVisible();
 	}
@@ -6374,6 +6378,8 @@ test('I dag har en tidsplan, og det forfaldne kan flyttes til i dag og tilbage i
 	const plan = page.locator('section').filter({
 		has: page.getByRole('heading', { name: 'Tidsplan' })
 	});
+	// Tegnet først: allTextContents venter ikke, og gav en tom liste på en langsom maskine.
+	await expect(plan.getByText('morgenmøde med Bo')).toBeVisible();
 	const tekster = (await plan.locator('.content').allTextContents()).map((x) => x.trim());
 	expect(tekster.indexOf('morgenmøde med Bo')).toBeGreaterThanOrEqual(0);
 	expect(tekster.indexOf('morgenmøde med Bo')).toBeLessThan(tekster.indexOf('frokost med Ida'));
