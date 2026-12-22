@@ -655,6 +655,7 @@ export const api = {
 	// En kalender, man kun har en adresse til. Flere pr. person, hvor Google er
 	// én: adressen er identiteten, som tokenet er det for OAuth.
 	subscribeCalendar: (url, name) => post('/calendar/subscriptions', { url, name }),
+	updateSubscription: (id, what) => patch(`/calendar/subscriptions/${id}`, what),
 	unsubscribeCalendar: (id) => del(`/calendar/subscriptions/${id}`),
 	disconnectCalendar: () => del('/calendar'),
 	authorizeCalendar: () => post('/calendar/authorize'),

@@ -223,7 +223,7 @@
 	const swatch = (colour) => (HEX.test(colour ?? '') ? colour : '');
 
 	/**
-	 * Whether the event links back to Google.
+	 * Whether the event links to where it came from.
 	 *
 	 * `https:` and nothing else. An href is where a `javascript:` URL becomes a
 	 * click that runs, and the address in this field was written by a service, not
@@ -427,7 +427,9 @@
 			if (event.start_day > day || event.end_day < day) continue;
 			const from = event.start_day === day ? minutesAt(event.starts_at) : 0;
 			let to = 24 * 60;
-			if (event.ends_at && event.end_day === day) to = minutesAt(event.ends_at);
+			// Et møde til midnat hører til aftenen før, men slutter på næste dags dato: så
+			// går det dagen ud og ikke til klokken nul.
+			if (event.ends_at?.slice(0, 10) === day) to = minutesAt(event.ends_at);
 			else if (!event.ends_at) to = from + 60;
 			// Et kvarters gulv: et nulminuts møde er stadig noget, der skal kunne ses
 			// og klikkes på.
@@ -570,7 +572,7 @@
 	{#snippet eventChip(event, date, kind, extra = '', at = '')}
 		{@const link = linkOf(event)}
 		{@const label = t('cal.eventCannotMove', {
-			name: event.summary,
+			name: event.summary || t('cal.untitled'),
 			calendar: event.calendar_name || t('cal.title')
 		})}
 		<!-- Not draggable, and it says so twice: the attribute stops the browser
@@ -588,7 +590,7 @@
 			href={link || undefined}
 			target={link ? '_blank' : undefined}
 			rel={link ? 'noreferrer noopener' : undefined}
-			title={link ? `${label} — ${t('cal.openInGoogle')}` : label}
+			title={link ? `${label} — ${t('cal.openEvent')}` : label}
 			style={[swatch(event.colour) ? `--event-colour: ${swatch(event.colour)}` : '', extra]
 				.filter(Boolean)
 				.join(';')}
@@ -596,7 +598,7 @@
 			{#if at}<span class="at">{at}</span>{:else if timeOn(event, date)}<span class="at"
 					>{timeOn(event, date)}</span
 				>{/if}
-			{event.summary}
+			{event.summary || t('cal.untitled')}
 		</svelte:element>
 	{/snippet}
 

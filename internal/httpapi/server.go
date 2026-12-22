@@ -600,6 +600,7 @@ func New(cfg *config.Config, db *store.DB, log *slog.Logger, web fs.FS) *Server 
 				// person, hvor Google er én — det er adressen, der er identiteten,
 				// hvor tokenet er det for OAuth.
 				r.Post("/subscriptions", s.handleSubscribeCalendar)
+				r.Patch("/subscriptions/{id}", s.handleUpdateSubscription)
 				r.Delete("/subscriptions/{id}", s.handleUnsubscribeCalendar)
 			})
 

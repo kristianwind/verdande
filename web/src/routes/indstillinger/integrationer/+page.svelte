@@ -2,6 +2,7 @@
 	/** Gmail, Google Calendar, the calendar feed, and the mail-to-task address. */
 	import { api, humanMessage } from '$lib/api.js';
 	import { app } from '$lib/stores.svelte.js';
+	import CalendarSubscriptions from '$lib/components/CalendarSubscriptions.svelte';
 	import { page } from '$app/stores';
 	import { t, plural, tag } from '$lib/i18n.svelte.js';
 
@@ -186,41 +187,6 @@
 		try {
 			const { url } = await api.authorizeCalendar();
 			location.href = url;
-		} catch (e) {
-			app.toast(humanMessage(e));
-		}
-	}
-
-	// --- abonnementer ---------------------------------------------------------
-	let subscriptionURL = $state('');
-	let subscribing = $state(false);
-	let subscriptionError = $state('');
-
-	async function subscribe(event) {
-		event.preventDefault();
-		const url = subscriptionURL.trim();
-		if (!url) return;
-		subscribing = true;
-		subscriptionError = '';
-		try {
-			await api.subscribeCalendar(url, '');
-			subscriptionURL = '';
-			calendar = await api.getCalendar();
-		} catch (e) {
-			// Feltets egen fejl frem for en toast: den hører til det felt, der lige
-			// blev skrevet i, og en toast, der forsvinder, er en fejlmeddelelse, man
-			// skal huske.
-			subscriptionError = e.fields?.url ?? humanMessage(e);
-		} finally {
-			subscribing = false;
-		}
-	}
-
-	async function unsubscribe(sub) {
-		if (!confirm(t('int.unsubscribeQuestion', { name: sub.account || sub.url }))) return;
-		try {
-			await api.unsubscribeCalendar(sub.id);
-			calendar = await api.getCalendar();
 		} catch (e) {
 			app.toast(humanMessage(e));
 		}
@@ -524,6 +490,18 @@
 	{/if}
 </section>
 
+<!-- Always there, also before the answer is: the calendar page links to it, and a link
+     to something that has not been drawn yet lands at the top of the page. -->
+<section class="panel" id="abonnementer">
+	<header>
+		<h2>{t('int.subscriptions')}</h2>
+		<p class="hint">{t('int.subscriptionsHint')}</p>
+	</header>
+	{#if calendar !== null}
+		<CalendarSubscriptions bind:subscriptions={calendar.subscriptions} />
+	{/if}
+</section>
+
 <section class="panel" id="kalender">
 	<header>
 		<h2>{t('int.calendar')}</h2>
@@ -602,48 +580,6 @@
 				<button class="danger" onclick={disconnectCalendar}>{t('int.disconnect')}</button>
 			</div>
 		</form>
-	{/if}
-
-	<!-- Abonnementer står uden for Google-forgreningen ovenfor, og det er hele
-	     pointen: en konto, der ikke kan bruge instansens OAuth-klient — en privat
-	     Gmail mod en Internal-registrering — kan stadig abonnere på en adresse. -->
-	{#if calendar !== null}
-		<div class="subs">
-			<h3 id="abonnementer">{t('int.subscriptions')}</h3>
-			<p class="hint">{t('int.subscriptionsHint')}</p>
-
-			{#if calendar.subscriptions?.length}
-				<ul class="subs-list">
-					{#each calendar.subscriptions as sub (sub.id)}
-						<li>
-							<span class="name">{sub.account || sub.url}</span>
-							<span class="url mono">{sub.url}</span>
-							<button class="danger" onclick={() => unsubscribe(sub)}>
-								{t('int.unsubscribe')}
-							</button>
-						</li>
-					{/each}
-				</ul>
-			{/if}
-
-			<form onsubmit={subscribe}>
-				<div class="field">
-					<label for="calendar-url">{t('int.subscriptionURL')}</label>
-					<input
-						id="calendar-url"
-						class="mono"
-						bind:value={subscriptionURL}
-						placeholder="https://… eller webcal://…"
-					/>
-					{#if subscriptionError}<p class="error">{subscriptionError}</p>{/if}
-				</div>
-				<div class="row">
-					<button class="primary" type="submit" disabled={subscribing}>
-						{subscribing ? t('int.subscribing') : t('int.subscribe')}
-					</button>
-				</div>
-			</form>
-		</div>
 	{/if}
 </section>
 
@@ -887,39 +823,5 @@
 
 	a {
 		color: var(--accent);
-	}
-
-	/* The bullet list this was is why the page scrolled sideways on a phone. A
-	   subscription address is one word with nothing to break at, so it cannot wrap
-	   on its own — and the widest element on a page sets the width of the page, not
-	   of its own line. Hence `anywhere`, which breaks mid-word when there is no
-	   other opportunity, plus `min-width: 0` so the flex item is allowed to be
-	   narrower than its content in the first place. */
-	.subs-list {
-		list-style: none;
-		margin: 0;
-		padding: 0;
-		display: flex;
-		flex-direction: column;
-		gap: var(--s3);
-	}
-
-	.subs-list li {
-		display: flex;
-		flex-direction: column;
-		align-items: flex-start;
-		gap: var(--s1);
-		min-width: 0;
-	}
-
-	.subs-list .url {
-		font-size: var(--text-xs);
-		color: var(--ink-muted);
-		overflow-wrap: anywhere;
-		max-width: 100%;
-	}
-
-	.subs-list button {
-		margin-top: var(--s1);
 	}
 </style>

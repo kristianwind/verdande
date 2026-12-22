@@ -406,6 +406,32 @@ func (db *DB) scanCalendarAccount(row scanner) (CalendarAccount, error) {
 
 // --- abonnementer ---------------------------------------------------------------
 
+// Subscription is a calendar read from an address.
+//
+// An account and the one calendar under it, as one thing: that is what it is to the
+// person who pasted the address.
+type Subscription struct {
+	ID         string `json:"id"`
+	CalendarID string `json:"calendar_id"`
+	UserID     string `json:"-"`
+	Name       string `json:"name"`
+	URL        string `json:"url"`
+	Colour     string `json:"colour"`
+	Shown      bool   `json:"shown"`
+	// Error is why it could not be fetched last time; see the migration for the codes.
+	Error      string     `json:"error,omitempty"`
+	LastSyncAt *time.Time `json:"last_sync_at,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+}
+
+// subscriptionColours are handed out in order, so two calendars are told apart from the
+// moment they are added. Hex like Google's and not the named ones projects use, for
+// the reason in migration 0023; picked to be read as a thin bar and as a pale wash on
+// both a white and a dark ground.
+var subscriptionColours = []string{
+	"#3b82c4", "#c2513d", "#2f8f5b", "#8a5cc2", "#c9821f", "#1f9aa3", "#c24d86", "#7a8a2e",
+}
+
 // SubscribeCalendar adds a calendar somebody only has an address to.
 //
 // One row in `calendar_accounts` with a url and no tokens, and one row in
@@ -415,28 +441,30 @@ func (db *DB) scanCalendarAccount(row scanner) (CalendarAccount, error) {
 // and one without a calendar would be fetched for ever and stored nowhere.
 //
 // Shown from the start. Ticking a box after adding an address is a second step for
-// a decision the person already made by adding it.
-func (db *DB) SubscribeCalendar(ctx context.Context, userID, url, name string) (*CalendarAccount, error) {
-	account := &CalendarAccount{
-		ID:        NewID(),
-		UserID:    userID,
-		Provider:  "ics",
-		Account:   name,
-		URL:       url,
-		CreatedAt: time.Now(),
+// a decision the person already made by adding it. Without a colour it gets the first
+// one that is least used.
+func (db *DB) SubscribeCalendar(ctx context.Context, userID, url, name, colour string) (*Subscription, error) {
+	sub := &Subscription{
+		ID: NewID(), CalendarID: NewID(), UserID: userID,
+		Name: name, URL: url, Colour: colour, Shown: true, CreatedAt: time.Now(),
 	}
-
 	err := db.Tx(ctx, func(tx *sql.Tx) error {
+		if sub.Colour == "" {
+			var err error
+			if sub.Colour, err = freeColour(ctx, tx, userID); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO calendar_accounts (id, user_id, provider, account, url, created_at)
 			VALUES (?, ?, 'ics', ?, ?, ?)`,
-			account.ID, userID, name, url, account.CreatedAt.Unix()); err != nil {
+			sub.ID, userID, name, url, sub.CreatedAt.Unix()); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `
-			INSERT INTO calendars (id, account_id, remote_id, name, shown)
-			VALUES (?, ?, ?, ?, 1)`,
-			NewID(), account.ID, url, name)
+			INSERT INTO calendars (id, account_id, remote_id, name, colour, shown)
+			VALUES (?, ?, ?, ?, ?, 1)`,
+			sub.CalendarID, sub.ID, url, name, sub.Colour)
 		return err
 	})
 	if isUniqueViolation(err) {
@@ -445,87 +473,150 @@ func (db *DB) SubscribeCalendar(ctx context.Context, userID, url, name string) (
 	if err != nil {
 		return nil, err
 	}
-	return account, nil
+	return sub, nil
 }
+
+func freeColour(ctx context.Context, tx *sql.Tx, userID string) (string, error) {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT c.colour, count(*) FROM calendars c JOIN calendar_accounts a ON a.id = c.account_id
+		WHERE a.user_id = ? AND a.url <> '' GROUP BY c.colour`, userID)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	used := map[string]int{}
+	for rows.Next() {
+		var colour string
+		var n int
+		if err := rows.Scan(&colour, &n); err != nil {
+			return "", err
+		}
+		used[colour] = n
+	}
+	best := subscriptionColours[0]
+	for _, colour := range subscriptionColours {
+		if used[colour] < used[best] {
+			best = colour
+		}
+	}
+	return best, rows.Err()
+}
+
+const subscriptionColumns = `a.id, c.id, a.user_id, c.name, a.url, c.colour, c.shown,
+	a.last_error, a.last_sync_at, a.created_at`
 
 // Subscriptions lists the calendars a person subscribes to by address.
-func (db *DB) Subscriptions(ctx context.Context, userID string) ([]CalendarAccount, error) {
-	rows, err := db.QueryContext(ctx, `SELECT `+calendarAccountRead+`
-		FROM calendar_accounts WHERE user_id = ? AND url <> ''
-		ORDER BY created_at`, userID)
+func (db *DB) Subscriptions(ctx context.Context, userID string) ([]Subscription, error) {
+	rows, err := db.QueryContext(ctx, `SELECT `+subscriptionColumns+`
+		FROM calendar_accounts a JOIN calendars c ON c.account_id = a.id
+		WHERE a.user_id = ? AND a.url <> ''
+		ORDER BY a.created_at, a.id`, userID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	out := []CalendarAccount{}
+	out := []Subscription{}
 	for rows.Next() {
-		a, err := db.scanCalendarAccount(rows)
+		sub, err := scanSubscription(rows)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, a)
+		out = append(out, sub)
 	}
 	return out, rows.Err()
 }
 
-// AllSubscriptions is every subscription on the instance, for the sweep.
-//
-// The sweep runs for the server rather than for a session, so it cannot ask "whose
-// is this" the way a handler can — it is handed the user id along with the row and
-// writes against that.
-func (db *DB) AllSubscriptions(ctx context.Context) ([]CalendarAccount, error) {
-	rows, err := db.QueryContext(ctx, `SELECT `+calendarAccountRead+`
-		FROM calendar_accounts WHERE url <> '' ORDER BY last_sync_at`)
+// SubscriptionByID is one of a person's own, or ErrNotFound — also when it is
+// somebody else's.
+func (db *DB) SubscriptionByID(ctx context.Context, userID, id string) (*Subscription, error) {
+	sub, err := scanSubscription(db.QueryRowContext(ctx, `SELECT `+subscriptionColumns+`
+		FROM calendar_accounts a JOIN calendars c ON c.account_id = a.id
+		WHERE a.user_id = ? AND a.id = ? AND a.url <> ''`, userID, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-
-	out := []CalendarAccount{}
-	for rows.Next() {
-		a, err := db.scanCalendarAccount(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, a)
-	}
-	return out, rows.Err()
+	return &sub, nil
 }
 
-// RenameSubscribedCalendar writes the name the file calls itself.
-//
-// A subscription is added with the address as its name, because that is all there
-// is to go on before it has been fetched once. The file usually says better —
-// X-WR-CALNAME is what every publisher uses — and taking it means the list says
-// "Danske helligdage" instead of a URL nobody reads.
-//
-// Only when the person has not renamed it themselves: a name they typed is an
-// instruction, and a name from the file is a guess.
-func (db *DB) RenameSubscribedCalendar(ctx context.Context, accountID, name string) error {
-	if strings.TrimSpace(name) == "" {
-		return nil
+func scanSubscription(row scanner) (Subscription, error) {
+	var sub Subscription
+	var synced, created int64
+	err := row.Scan(&sub.ID, &sub.CalendarID, &sub.UserID, &sub.Name, &sub.URL, &sub.Colour,
+		&sub.Shown, &sub.Error, &synced, &created)
+	if synced > 0 {
+		at := time.Unix(synced, 0)
+		sub.LastSyncAt = &at
 	}
+	sub.CreatedAt = time.Unix(created, 0)
+	return sub, err
+}
+
+// UpdateSubscription writes what the person decides about one: what it is called, its
+// colour, and whether it is drawn.
+//
+// Its events stay when it is turned off. Google's are thrown away, because an account
+// can hold dozens nobody looks at; these were each added by hand, and turning one off
+// for a moment to see past it should not mean waiting for it to come back.
+func (db *DB) UpdateSubscription(ctx context.Context, sub *Subscription) error {
 	return db.Tx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE calendar_accounts SET account = ?
-			WHERE id = ? AND (account = '' OR account = url)`, name, accountID); err != nil {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE calendar_accounts SET account = ? WHERE id = ? AND user_id = ?`,
+			sub.Name, sub.ID, sub.UserID); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `
-			UPDATE calendars SET name = ?
-			WHERE account_id = ? AND (name = '' OR name = remote_id)`, name, accountID)
+			UPDATE calendars SET name = ?, colour = ?, shown = ? WHERE account_id IN
+			    (SELECT id FROM calendar_accounts WHERE id = ? AND user_id = ?)`,
+			sub.Name, sub.Colour, sub.Shown, sub.ID, sub.UserID)
 		return err
 	})
 }
 
-// SubscribedCalendarID is the single calendar row under a subscription.
-func (db *DB) SubscribedCalendarID(ctx context.Context, accountID string) (string, error) {
-	var id string
-	err := db.QueryRowContext(ctx,
-		`SELECT id FROM calendars WHERE account_id = ? LIMIT 1`, accountID).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrNotFound
+// SubscriptionSynced records how the last fetch went. The time is that of the last good
+// one, so the page can say how old what it shows is.
+func (db *DB) SubscriptionSynced(ctx context.Context, id, failure string) error {
+	if failure != "" {
+		_, err := db.ExecContext(ctx,
+			`UPDATE calendar_accounts SET last_error = ? WHERE id = ?`, failure, id)
+		return err
 	}
-	return id, err
+	_, err := db.ExecContext(ctx,
+		`UPDATE calendar_accounts SET last_error = '', last_sync_at = ? WHERE id = ?`,
+		time.Now().Unix(), id)
+	return err
+}
+
+// NameSubscribedCalendar fills in what the file says about itself: a name, when there
+// is only the address to go by, and a colour, for one added before they had any.
+//
+// Only what is missing. A name somebody typed is an instruction, and a name from the
+// file is a guess.
+func (db *DB) NameSubscribedCalendar(ctx context.Context, sub Subscription, name, colour string) error {
+	name = strings.TrimSpace(name)
+	if name == "" || sub.Name != "" && sub.Name != sub.URL {
+		name = sub.Name
+	}
+	return db.Tx(ctx, func(tx *sql.Tx) error {
+		if sub.Colour != "" {
+			colour = sub.Colour
+		} else if colour == "" {
+			var err error
+			if colour, err = freeColour(ctx, tx, sub.UserID); err != nil {
+				return err
+			}
+		}
+		if name == sub.Name && colour == sub.Colour {
+			return nil
+		}
+		// Against what was read, so a change made while the file was being fetched wins.
+		_, err := tx.ExecContext(ctx, `
+			UPDATE calendars SET name = ?, colour = ?
+			WHERE id = ? AND name = ? AND colour = ?`,
+			name, colour, sub.CalendarID, sub.Name, sub.Colour)
+		return err
+	})
 }

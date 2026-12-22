@@ -1649,7 +1649,7 @@ func TestSubscribingToACalendarByAddress(t *testing.T) {
 	}
 
 	// Tilføjet under sin adresse, som er alt der er at gå efter, før den er hentet.
-	if _, err := ts.db.SubscribeCalendar(t.Context(), user.ID, feed.URL, feed.URL); err != nil {
+	if _, err := ts.db.SubscribeCalendar(t.Context(), user.ID, feed.URL, feed.URL, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := ts.api.syncSubscriptions(t.Context(), user); err != nil {
@@ -1667,8 +1667,8 @@ func TestSubscribingToACalendarByAddress(t *testing.T) {
 		t.Fatalf("%d abonnementer i svaret", len(subs))
 	}
 	first, _ := subs[0].(map[string]any)
-	if first["account"] != "Helligdage" {
-		t.Errorf("navnet er %v, want Helligdage", first["account"])
+	if first["name"] != "Helligdage" {
+		t.Errorf("navnet er %v, want Helligdage", first["name"])
 	}
 
 	// Og begivenheden står i gitteret.
@@ -1685,7 +1685,7 @@ func TestSubscribingToACalendarByAddress(t *testing.T) {
 
 	// Den samme adresse to gange er den samme kalender hentet to gange, og der er
 	// ingen måde at sige hvilken der gælder.
-	if _, err := ts.db.SubscribeCalendar(t.Context(), user.ID, feed.URL, ""); !errors.Is(err, store.ErrDuplicate) {
+	if _, err := ts.db.SubscribeCalendar(t.Context(), user.ID, feed.URL, "", ""); !errors.Is(err, store.ErrDuplicate) {
 		t.Errorf("den samme adresse blev accepteret to gange: %v", err)
 	}
 

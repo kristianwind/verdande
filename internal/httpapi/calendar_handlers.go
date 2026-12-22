@@ -6,8 +6,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"regexp"
 	"strings"
+	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 
@@ -216,7 +220,7 @@ type calendarStatusJSON struct {
 	// Abonnementer står ved siden af Google-kontoen og ikke inde i den: man kan
 	// have det ene uden det andet, og det er hele pointen med dem — en privat
 	// konto, der ikke kan bruge en Internal OAuth-klient, kan abonnere.
-	Subscriptions []store.CalendarAccount `json:"subscriptions"`
+	Subscriptions []store.Subscription `json:"subscriptions"`
 }
 
 func (s *Server) handleGetCalendar(w http.ResponseWriter, r *http.Request) {
@@ -596,19 +600,66 @@ const maxICSBytes = 10 << 20
 // them on a technicality.
 func normaliseCalendarURL(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
-	if after, ok := strings.CutPrefix(raw, "webcal://"); ok {
-		raw = "https://" + after
+	scheme, rest, ok := strings.Cut(raw, "://")
+	if !ok || rest == "" {
+		return "", calendarFailure("address")
 	}
-	if !strings.HasPrefix(raw, "https://") && !strings.HasPrefix(raw, "http://") {
-		return "", errors.New("must be an https:// or webcal:// address")
+	switch strings.ToLower(scheme) {
+	case "webcal", "webcals", "https":
+		raw = "https://" + rest
+	case "http":
+		raw = "http://" + rest
+	default:
+		return "", calendarFailure("address")
+	}
+	if u, err := url.Parse(raw); err != nil || u.Host == "" {
+		return "", calendarFailure("address")
 	}
 	// The same wall the AI provider's base_url goes through, and for the same
 	// reason: this is an address a user typed, and the server is about to fetch it
 	// on a schedule of their choosing.
 	if reason := safedial.CheckURL(raw); reason != "" {
-		return "", errors.New(reason)
+		return "", calendarFailure("private")
 	}
 	return raw, nil
+}
+
+// calendarFailure is why a calendar could not be read, as a code the interface has a
+// sentence for. The address itself is never in it: for most calendars worth
+// subscribing to, the address is the password.
+type calendarFailure string
+
+func (f calendarFailure) Error() string { return "calendar: " + string(f) }
+
+// failureOf finds the code for whatever went wrong.
+func failureOf(err error) calendarFailure {
+	var known calendarFailure
+	var private *safedial.ErrPrivate
+	switch {
+	case errors.As(err, &known):
+		return known
+	case errors.As(err, &private):
+		return "private"
+	case errors.Is(err, ics.ErrNotACalendar):
+		return "not_calendar"
+	case errors.Is(err, ics.ErrTooMuch):
+		return "too_much"
+	}
+	return "unreachable"
+}
+
+// logCalendarFailure says what happened without saying the address. net/http puts it
+// in its errors, so it is taken out of there as well.
+func (s *Server) logCalendarFailure(what, address, userID string, err error) {
+	var wrapped *url.Error
+	if errors.As(err, &wrapped) {
+		err = wrapped.Err
+	}
+	host := ""
+	if u, perr := url.Parse(address); perr == nil {
+		host = u.Host
+	}
+	s.log.Warn(what, "err", err, "host", host, "user", userID)
 }
 
 // icsClient is the client a subscribed calendar is fetched with.
@@ -630,15 +681,15 @@ func (s *Server) icsClient() *http.Client {
 	return safedial.Client(30 * time.Second)
 }
 
-// fetchICS reads a subscribed calendar.
+// fetchICS reads a subscribed calendar, as somebody in `home` sees it.
 //
 // safedial, not a plain client — checked on the resolved address at connect time
 // and on every redirect hop, because a name that passed the check when it was
 // pasted can answer 127.0.0.1 when the sweep runs at three in the morning.
-func (s *Server) fetchICS(ctx context.Context, url string) (ics.Subscribed, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+func (s *Server) fetchICS(ctx context.Context, address string, home *time.Location) (ics.Subscribed, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
-		return ics.Subscribed{}, err
+		return ics.Subscribed{}, calendarFailure("address")
 	}
 	req.Header.Set("Accept", "text/calendar, text/plain;q=0.9, */*;q=0.5")
 	req.Header.Set("User-Agent", "verdande/"+Version)
@@ -649,7 +700,7 @@ func (s *Server) fetchICS(ctx context.Context, url string) (ics.Subscribed, erro
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
-		return ics.Subscribed{}, fmt.Errorf("%s said %s", resp.Request.URL.Host, resp.Status)
+		return ics.Subscribed{}, calendarFailure(fmt.Sprintf("http:%d", resp.StatusCode))
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxICSBytes+1))
@@ -657,83 +708,102 @@ func (s *Server) fetchICS(ctx context.Context, url string) (ics.Subscribed, erro
 		return ics.Subscribed{}, err
 	}
 	if len(body) > maxICSBytes {
-		return ics.Subscribed{}, errors.New("that calendar is too large")
+		return ics.Subscribed{}, calendarFailure("too_much")
 	}
-	return ics.ParseCalendar(string(body)), nil
+	from, to := calendarWindow(time.Now().In(home))
+	return ics.ParseCalendar(asUTF8(body), home, from, to)
 }
+
+// asUTF8 reads a file that is not UTF-8 as Latin-1, which is what the old ones are.
+// The format has asked for UTF-8 since 1998, and a club's calendar can be older.
+func asUTF8(body []byte) string {
+	if utf8.Valid(body) {
+		return string(body)
+	}
+	out := make([]rune, len(body))
+	for i, b := range body {
+		out[i] = rune(b)
+	}
+	return string(out)
+}
+
+// keepSubscription writes down what a fetch brought.
+func (s *Server) keepSubscription(ctx context.Context, sub store.Subscription, home *time.Location, cal ics.Subscribed) (int, error) {
+	rows := make([]store.CalendarEvent, 0, len(cal.Events))
+	for _, e := range cal.Events {
+		rows = append(rows, store.CalendarEvent{
+			RemoteID: e.UID, Summary: e.Summary, Location: e.Location, URL: e.URL,
+			StartsAt: e.StartsAt, EndsAt: e.EndsAt,
+			StartDay: e.StartDay, EndDay: e.EndDay, AllDay: e.AllDay,
+		})
+	}
+	from, to := calendarWindow(time.Now().In(home))
+	if err := s.db.ReplaceCalendarEvents(ctx, sub.CalendarID, from, to, rows); err != nil {
+		return 0, err
+	}
+	if err := s.db.NameSubscribedCalendar(ctx, sub, cal.Name, cal.Colour); err != nil {
+		return 0, err
+	}
+	return len(rows), s.db.SubscriptionSynced(ctx, sub.ID, "")
+}
+
+// subscriptionsAtOnce is how many addresses are fetched side by side. One that never
+// answers takes thirty seconds to give up on, and the others should not stand in line
+// behind it.
+const subscriptionsAtOnce = 4
 
 // syncSubscriptions refreshes every calendar this person subscribes to by address.
 //
 // One failing address does not stop the others. A subscription is somebody else's
 // server, and the ordinary state of somebody else's server is that it is fine
 // until one morning it is not — a holiday feed that 404s must not take the
-// football club's fixtures down with it.
+// football club's fixtures down with it. What it held is kept and the reason is
+// written down, where the person it belongs to can see it.
 func (s *Server) syncSubscriptions(ctx context.Context, user *store.User) (int, error) {
 	subs, err := s.db.Subscriptions(ctx, user.ID)
-	if err != nil || len(subs) == 0 {
+	if err != nil {
 		return 0, err
 	}
+	home := userLocation(user.Timezone)
 
-	from, to := calendarWindow(time.Now())
+	var wg sync.WaitGroup
+	var mu sync.Mutex
 	written := 0
-	var failures []string
-
+	var broken error
+	slots := make(chan struct{}, subscriptionsAtOnce)
 	for _, sub := range subs {
-		if ctx.Err() != nil {
-			return written, ctx.Err()
-		}
-		unlock := s.lockSync("calendar:" + sub.ID)
-
-		calendarID, err := s.db.SubscribedCalendarID(ctx, sub.ID)
-		if err != nil {
-			unlock()
-			failures = append(failures, sub.URL)
-			continue
-		}
-
-		cal, err := s.fetchICS(ctx, sub.URL)
-		if err != nil {
-			unlock()
-			s.log.Warn("subscribed calendar", "err", err, "url", sub.URL, "user", user.ID)
-			failures = append(failures, sub.URL)
-			continue
-		}
-
-		// The name the file calls itself, once. A subscription is added under its
-		// address because that is all there is to go on before it has been fetched.
-		if err := s.db.RenameSubscribedCalendar(ctx, sub.ID, cal.Name); err != nil {
-			s.log.Warn("name subscribed calendar", "err", err)
-		}
-
-		rows := make([]store.CalendarEvent, 0, len(cal.Events))
-		for _, e := range cal.Events {
-			// Outside the window is not stored. The grid asks about a window, the
-			// sweep replaces a window, and a decade of holidays in one file would
-			// otherwise be a decade of rows rewritten every fifteen minutes.
-			if e.EndDay < from || e.StartDay > to {
-				continue
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			if ctx.Err() != nil {
+				return
 			}
-			rows = append(rows, store.CalendarEvent{
-				RemoteID: e.UID, Summary: e.Summary, Location: e.Location, URL: e.URL,
-				StartsAt: e.StartsAt, EndsAt: e.EndsAt,
-				StartDay: e.StartDay, EndDay: e.EndDay, AllDay: e.AllDay,
-			})
-		}
-		if err := s.db.ReplaceCalendarEvents(ctx, calendarID, from, to, rows); err != nil {
-			unlock()
-			return written, err
-		}
-		if err := s.db.MarkCalendarSynced(ctx, sub.ID, time.Now()); err != nil {
-			s.log.Warn("mark subscription synced", "err", err)
-		}
-		written += len(rows)
-		unlock()
-	}
+			defer s.lockSync("calendar:" + sub.ID)()
 
-	if len(failures) == len(subs) {
-		return written, fmt.Errorf("none of the %d subscribed calendars could be read", len(subs))
+			n, err := 0, error(nil)
+			cal, failed := s.fetchICS(ctx, sub.URL, home)
+			switch {
+			case failed == nil:
+				n, err = s.keepSubscription(ctx, sub, home, cal)
+			case ctx.Err() == nil:
+				s.logCalendarFailure("subscribed calendar", sub.URL, user.ID, failed)
+				err = s.db.SubscriptionSynced(ctx, sub.ID, string(failureOf(failed)))
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			written += n
+			if err != nil {
+				broken = err
+			}
+		}()
 	}
-	return written, nil
+	wg.Wait()
+	if broken == nil {
+		broken = ctx.Err()
+	}
+	return written, broken
 }
 
 // handleSubscribeCalendar adds a calendar somebody only has an address to.
@@ -743,6 +813,9 @@ func (s *Server) syncSubscriptions(ctx context.Context, user *store.User) (int, 
 // somebody now — while they are looking at the field they just pasted into — is
 // worth the two seconds. A subscription that silently never fills is the same
 // silence the notifications had.
+//
+// The reason comes back under `url` as one of the codes a stored failure has, or
+// `duplicate`.
 func (s *Server) handleSubscribeCalendar(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		URL  string `json:"url"`
@@ -751,39 +824,43 @@ func (s *Server) handleSubscribeCalendar(w http.ResponseWriter, r *http.Request)
 	if err := decodeJSON(w, r, &req); err != nil {
 		return
 	}
+	refuse := func(err error) {
+		writeFieldErrors(w, map[string]string{"url": string(failureOf(err))})
+	}
 
-	url, err := normaliseCalendarURL(req.URL)
+	address, err := normaliseCalendarURL(req.URL)
 	if err != nil {
-		writeFieldErrors(w, map[string]string{"url": err.Error()})
+		refuse(err)
 		return
 	}
 
 	user := userFrom(r.Context())
+	home := userLocation(user.Timezone)
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 
-	cal, err := s.fetchICS(ctx, url)
+	cal, err := s.fetchICS(ctx, address, home)
 	if err != nil {
-		s.log.Warn("subscribe calendar", "err", err, "user", user.ID)
-		writeFieldErrors(w, map[string]string{"url": "that address could not be read"})
+		s.logCalendarFailure("subscribe calendar", address, user.ID, err)
+		refuse(err)
 		return
 	}
 
-	name := strings.TrimSpace(req.Name)
+	name := firstNamed(req.Name, cal.Name)
 	if name == "" {
-		name = strings.TrimSpace(cal.Name)
+		// Not the whole address: it is long, and it may be a secret on a screen
+		// somebody shares.
+		if u, err := url.Parse(address); err == nil {
+			name = u.Host
+		}
 	}
-	if name == "" {
-		name = url
-	}
-
-	account, err := s.db.SubscribeCalendar(r.Context(), user.ID, url, name)
+	sub, err := s.db.SubscribeCalendar(r.Context(), user.ID, address, limitRunes(name, maxCalendarName), cal.Colour)
 	if err != nil {
 		// The unique index is the one refusal worth naming: subscribing twice to
 		// the same address is the same calendar fetched twice, with no way to say
 		// which one counts.
 		if errors.Is(err, store.ErrDuplicate) {
-			writeFieldErrors(w, map[string]string{"url": "that calendar is already subscribed"})
+			refuse(calendarFailure("duplicate"))
 			return
 		}
 		s.storeError(w, r, "subscribe calendar", err)
@@ -792,10 +869,81 @@ func (s *Server) handleSubscribeCalendar(w http.ResponseWriter, r *http.Request)
 
 	// The events it already fetched, rather than making the person wait fifteen
 	// minutes for the sweep to prove it worked.
-	if _, err := s.syncSubscriptions(r.Context(), user); err != nil {
+	if _, err := s.keepSubscription(r.Context(), *sub, home, cal); err != nil {
 		s.log.Warn("first subscription sync", "err", err)
 	}
-	writeJSON(w, http.StatusCreated, account)
+	s.writeSubscription(w, r, http.StatusCreated, sub.ID)
+}
+
+const maxCalendarName = 120
+
+func firstNamed(names ...string) string {
+	for _, name := range names {
+		if name = strings.TrimSpace(name); name != "" {
+			return name
+		}
+	}
+	return ""
+}
+
+func limitRunes(s string, most int) string {
+	if r := []rune(s); len(r) > most {
+		return strings.TrimSpace(string(r[:most]))
+	}
+	return s
+}
+
+func (s *Server) writeSubscription(w http.ResponseWriter, r *http.Request, status int, id string) {
+	sub, err := s.db.SubscriptionByID(r.Context(), userFrom(r.Context()).ID, id)
+	if err != nil {
+		s.storeError(w, r, "subscription", err)
+		return
+	}
+	writeJSON(w, status, sub)
+}
+
+var hexColour = regexp.MustCompile(`^#[0-9a-f]{6}$`)
+
+// handleUpdateSubscription changes what one is called, its colour, or whether it is
+// drawn. What is not mentioned stays.
+func (s *Server) handleUpdateSubscription(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name   *string `json:"name"`
+		Colour *string `json:"colour"`
+		Shown  *bool   `json:"shown"`
+	}
+	if err := decodeJSON(w, r, &req); err != nil {
+		return
+	}
+	sub, err := s.db.SubscriptionByID(r.Context(), userFrom(r.Context()).ID, chi.URLParam(r, "id"))
+	if err != nil {
+		s.storeError(w, r, "subscription", err)
+		return
+	}
+
+	if req.Name != nil {
+		sub.Name = limitRunes(strings.TrimSpace(*req.Name), maxCalendarName)
+		if sub.Name == "" {
+			writeFieldErrors(w, map[string]string{"name": "required"})
+			return
+		}
+	}
+	if req.Colour != nil {
+		// It ends in a style attribute, so it is a colour or it is nothing.
+		sub.Colour = strings.ToLower(*req.Colour)
+		if !hexColour.MatchString(sub.Colour) {
+			writeFieldErrors(w, map[string]string{"colour": "must be a colour, as #3b82c4"})
+			return
+		}
+	}
+	if req.Shown != nil {
+		sub.Shown = *req.Shown
+	}
+	if err := s.db.UpdateSubscription(r.Context(), sub); err != nil {
+		s.storeError(w, r, "update subscription", err)
+		return
+	}
+	s.writeSubscription(w, r, http.StatusOK, sub.ID)
 }
 
 func (s *Server) handleUnsubscribeCalendar(w http.ResponseWriter, r *http.Request) {
