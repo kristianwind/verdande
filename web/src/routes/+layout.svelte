@@ -3,7 +3,7 @@
 	import { app, theme, sidebar } from '$lib/stores.svelte.js';
 	import Notifications from '$lib/components/Notifications.svelte';
 	import { connectivity } from '$lib/connectivity.svelte.js';
-	import { goto } from '$app/navigation';
+	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/stores';
 	import Sidebar from '$lib/components/Sidebar.svelte';
 	import DictateSheet from '$lib/components/DictateSheet.svelte';
@@ -160,6 +160,13 @@
 		setBadge(app.unread);
 	});
 
+	// A card stands in a list, and going somewhere else leaves the list. Without
+	// this it would come along as a side panel, over a page it has nothing to do
+	// with. The panel itself is left alone: /opgave/<id> opens one and *then* goes.
+	beforeNavigate(() => {
+		if (app.detailInline) app.closeDetail();
+	});
+
 	/**
 	 * Global keys.
 	 *
@@ -190,6 +197,21 @@
 		if ((event.metaKey || event.ctrlKey) && event.key === 'k') {
 			event.preventDefault();
 			paletteOpen = true;
+			return;
+		}
+		// ⌘N, where it can be had. A browser keeps it for its own new window and never
+		// tells the page; the installed app gets it. Everywhere else the button and
+		// simply starting to write do the same thing.
+		if (
+			(event.metaKey || event.ctrlKey) &&
+			!event.shiftKey &&
+			!event.altKey &&
+			(event.key === 'n' || event.key === 'N') &&
+			app.quickAddFields
+		) {
+			event.preventDefault();
+			app.closeDetail();
+			app.focusQuickAdd();
 			return;
 		}
 		// Folding the sidebar had a button and nothing else, and a rectangle with a
@@ -224,11 +246,10 @@
 		// Found by a marker rather than by its label. This used to look the field up
 		// by aria-label="Ny opgave", which meant the shortcut quietly did nothing for
 		// anybody running the interface in English.
-		const field = document.querySelector('[data-quickadd]');
+		const field = app.focusQuickAdd();
 		if (!field) return;
 
 		event.preventDefault();
-		field.focus();
 		field.value += event.key;
 		// Svelte binds on input, and setting .value in script does not raise one.
 		field.dispatchEvent(new Event('input', { bubbles: true }));
@@ -255,9 +276,16 @@
 		class="shell"
 		class:sidebar-open={sidebarOpen}
 		class:sidebar-collapsed={sidebar.collapsed}
+		class:adds={app.quickAddFields > 0 && !app.showsUrd}
 		style="--sidebar-width: {sidebar.width}px"
 	>
-		<Sidebar onnavigate={() => (sidebarOpen = false)} />
+		<Sidebar
+			onnavigate={() => (sidebarOpen = false)}
+			onsearch={() => {
+				sidebarOpen = false;
+				paletteOpen = true;
+			}}
+		/>
 
 		<main>
 			<header class="topbar">
@@ -268,12 +296,13 @@
 				<button
 					class="menu"
 					onclick={() => (sidebarOpen = !sidebarOpen)}
-					aria-label="Vis menu"
+					aria-label="{t('nav.lists')}: {t('nav.showMenu')}"
 					aria-expanded={sidebarOpen}
 				>
 					<svg viewBox="0 0 24 24" aria-hidden="true">
-						<path d="M4 7h16M4 12h16M4 17h16" />
+						<path d="M15 5l-7 7 7 7" />
 					</svg>
+					{t('nav.lists')}
 				</button>
 
 				<button
@@ -289,9 +318,15 @@
 					</svg>
 				</button>
 
-				<button class="search" onclick={() => (paletteOpen = true)}>
-					<span>{t('nav.search')}</span>
-					<kbd>⌘K</kbd>
+				<span class="gap"></span>
+
+				<!-- The field itself is in the sidebar. This is the way to it when the
+				     sidebar is out of sight, and is drawn only then. -->
+				<button class="search" onclick={() => (paletteOpen = true)} aria-label={t('nav.search')}>
+					<svg viewBox="0 0 24 24" aria-hidden="true">
+						<circle cx="11" cy="11" r="6.5" />
+						<path d="M20 20l-4.2-4.2" />
+					</svg>
 				</button>
 
 				<Notifications />
@@ -305,6 +340,13 @@
 						<path d="M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z" />
 					</svg>
 				</button>
+
+				{#if app.quickAddFields > 0}
+					<button class="new" onclick={() => app.focusQuickAdd()} title="⌘N">
+						<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+						{t('task.new')}
+					</button>
+				{/if}
 			</header>
 
 			<div class="content">
@@ -340,9 +382,9 @@
 
 	<CommandPalette bind:open={paletteOpen} />
 
-	<!-- Mounted here rather than in each view, so a task opens the same way from
-	     Today, a project, a label or a saved filter. -->
-	{#if app.detailTask}
+	<!-- The panel, for a task opened from somewhere that has no row for it. In a
+	     list the row unfolds instead: see TaskRow. -->
+	{#if app.detailTask && !app.detailInline}
 		<TaskDetail task={app.detailTask} onclose={() => app.closeDetail()} />
 	{/if}
 
@@ -406,9 +448,8 @@
 	.topbar {
 		display: flex;
 		align-items: center;
-		gap: var(--s3);
-		padding: var(--s3) var(--s4);
-		border-bottom: 1px solid var(--line);
+		gap: var(--s2);
+		padding: var(--s2) var(--s4);
 		flex: none;
 		/* Clears the notch on a phone in landscape. */
 		padding-left: max(var(--s4), env(safe-area-inset-left));
@@ -417,11 +458,35 @@
 
 	.menu {
 		display: none;
-		width: 32px;
+		align-items: center;
+		gap: 2px;
+		height: 36px;
+		margin-left: calc(var(--s2) * -1);
+		color: var(--accent);
+		font-size: var(--text-lg);
+	}
+
+	.gap {
+		flex: 1;
+	}
+
+	.new {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
 		height: 32px;
-		place-items: center;
+		margin-left: var(--s1);
+		padding: 0 var(--s3);
 		border-radius: var(--radius);
-		color: var(--ink-muted);
+		background: var(--accent);
+		color: var(--accent-ink);
+		font-size: var(--text-sm);
+		font-weight: 600;
+		transition: background var(--fast) var(--ease);
+	}
+
+	.new:hover {
+		background: var(--accent-hover);
 	}
 
 	.fold {
@@ -448,8 +513,18 @@
 		overflow: hidden;
 	}
 
+	.new svg {
+		width: 14px;
+		height: 14px;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 2.4;
+		stroke-linecap: round;
+	}
+
 	.menu svg,
 	.fold svg,
+	.search svg,
 	.theme svg {
 		width: 18px;
 		height: 18px;
@@ -461,37 +536,23 @@
 	}
 
 	.search {
-		flex: 1;
-		max-width: 320px;
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: var(--s3);
-		padding: var(--s2) var(--s3);
-		background: var(--surface);
-		border: 1px solid var(--line);
+		display: none;
+		width: 32px;
+		height: 32px;
+		place-items: center;
 		border-radius: var(--radius);
-		color: var(--ink-faint);
-		font-size: var(--text-sm);
-		transition: border-color var(--fast) var(--ease);
+		color: var(--ink-muted);
 	}
 
 	.search:hover {
-		border-color: var(--line-strong);
+		color: var(--ink);
 	}
 
-	kbd {
-		font-family: var(--font);
-		font-size: var(--text-xs);
-		color: var(--ink-faint);
-		background: var(--surface-sunken);
-		border: 1px solid var(--line);
-		border-radius: var(--radius-sm);
-		padding: 1px var(--s1);
+	.shell.sidebar-collapsed .search {
+		display: grid;
 	}
 
 	.theme {
-		margin-left: auto;
 		width: 32px;
 		height: 32px;
 		display: grid;
@@ -639,7 +700,21 @@
 	   drawer is the exception, and writing it as one keeps it in a single block. */
 	@media (max-width: 820px) {
 		.menu {
+			display: inline-flex;
+		}
+
+		.search {
 			display: grid;
+		}
+
+		/* It is at the bottom here, under the thumb: see DictateSheet. */
+		.new {
+			display: none;
+		}
+
+		/* So the last row can be scrolled clear of the bar that floats over it. */
+		.shell.adds .content {
+			padding-bottom: calc(56px + env(safe-area-inset-bottom));
 		}
 
 		/* The drawer is the whole answer here; folding a drawer means nothing. */
@@ -669,7 +744,7 @@
 			width: var(--sidebar-width);
 			padding-left: max(var(--s3), env(safe-area-inset-left));
 			padding-right: var(--s3);
-			border-right: 1px solid var(--line);
+			border-right: 1px solid var(--sidebar-edge);
 		}
 	}
 </style>

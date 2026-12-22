@@ -180,9 +180,12 @@
 	// it — dropped on another project in the sidebar, or moved by somebody else —
 	// so "what the page asked for" is not the same as "what is in the store".
 	let open = $derived(
-		app.tasks.filter((t) => !t.completed && !t.parent_id && t.project_id === project?.id)
+		app.tasks.filter((task) => {
+			const at = app.placed(task);
+			return !at.completed && !at.parent_id && at.project_id === project?.id;
+		})
 	);
-	let unsectioned = $derived(open.filter((t) => !t.section_id));
+	let unsectioned = $derived(open.filter((task) => !app.placed(task).section_id));
 
 	/**
 	 * What has been finished here, newest first.
@@ -962,7 +965,7 @@
 			</section>
 
 			{#each sections as section (section.id)}
-				{@const tasks = open.filter((t) => t.section_id === section.id)}
+				{@const tasks = open.filter((task) => app.placed(task).section_id === section.id)}
 				<!-- svelte-ignore a11y_no_static_element_interactions -->
 				<section
 					class:over={overSection === section.id}
@@ -1164,12 +1167,20 @@
 		color: var(--ink);
 	}
 
-	.notes h2 {
-		font-size: var(--text-xs);
-		text-transform: uppercase;
-		letter-spacing: 0.06em;
+	.notes {
+		border-radius: 0;
+	}
+
+	.notes .hint {
+		margin: 0;
+		padding: 0 var(--s2);
+		font-size: var(--text-sm);
 		color: var(--ink-faint);
-		margin-bottom: var(--s2);
+	}
+
+	.notes h2 {
+		border-bottom: 0;
+		margin-bottom: var(--s1);
 	}
 
 	.notes ul {
@@ -1724,34 +1735,25 @@
 	}
 
 	h2 {
-		font-size: var(--text-xs);
-		font-weight: 560;
-		text-transform: uppercase;
-		letter-spacing: 0.06em;
-		color: var(--ink-faint);
-		padding: 0 var(--s2) var(--s2);
+		font-size: var(--text-sm);
+		font-weight: 600;
+		letter-spacing: 0;
+		padding: 0 var(--s2) 6px;
 		border-bottom: 1px solid var(--line);
-		margin-bottom: var(--s2);
+		margin-bottom: var(--s1);
 	}
 
-	/* A band rather than a rule.
-	 *
-	 * Small uppercase text over a hairline is a heading you have to look for. A
-	 * project with four sections is four groups, and the eye should be able to
-	 * count them without reading a word — so the heading gets a ground of its own,
-	 * and the rows below sit against the page.
-	 *
-	 * `--surface`, not a tint of the accent: the colour on this page belongs to the
-	 * project, and a section is not a second thing to colour. What is wanted is
-	 * separation, and a step in lightness gives that in all five themes without
-	 * anybody measuring anything.
-	 */
+	/* A section's name, over a hairline: `.list-head` in all but the class, because
+	   this one is dragged, renamed and carries its own two actions.
+
+	   It stands out by being the only thing in full ink and semibold among rows that
+	   are neither — it had a grey band of its own while it was small, faint capitals,
+	   which is the one kind of heading that needs one. */
 	.section-head {
 		display: flex;
 		align-items: baseline;
 		gap: var(--s3);
-		background: var(--surface);
-		border-radius: var(--radius);
+		border-bottom: 1px solid var(--line);
 		margin-bottom: var(--s1);
 		/* The same inset as the rows, and the same width.
 		 *
@@ -1767,7 +1769,7 @@
 		 * having the same padding and no margin at all — no arithmetic, and nothing
 		 * to keep in step if the rows are ever re-inset.
 		 */
-		padding: var(--s2);
+		padding: var(--s2) var(--s2) 6px;
 		/* For the drop line, which is drawn inside the band's own box. */
 		position: relative;
 	}
@@ -1815,7 +1817,6 @@
 		padding: 0;
 		flex: 1;
 		min-width: 0;
-		color: var(--ink-muted);
 	}
 
 	/* Hidden until the section is hovered or something in it has focus: a heading

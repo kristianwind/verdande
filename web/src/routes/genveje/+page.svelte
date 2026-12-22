@@ -63,11 +63,9 @@
 		margin-top: var(--s5);
 	}
 	h2 {
-		font-size: var(--text-xs);
-		font-weight: 560;
-		text-transform: uppercase;
-		letter-spacing: 0.06em;
-		color: var(--ink-faint);
+		font-size: var(--text-sm);
+		font-weight: 600;
+		letter-spacing: 0;
 		padding-bottom: var(--s2);
 		border-bottom: 1px solid var(--line);
 	}

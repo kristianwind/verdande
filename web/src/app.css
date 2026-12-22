@@ -11,6 +11,7 @@
  */
 
 :root {
+	color-scheme: dark;
 	/* Neutrals, dark theme. Named by role, not by lightness, so the light theme
 	   below can invert the scale without every name becoming a lie. */
 	--ground: #111312;
@@ -92,6 +93,16 @@
 	   items read as menu items. [data-menu-size] on <html> overrides it. */
 	--menu-size: 0.9375rem;
 
+	/* The row you are on in the sidebar. A wash of the ink, so it is grey in every
+	   theme and the accent is left to mean "do this". Kul overrides it: amber there
+	   was asked for by value. */
+	--nav-active-bg: color-mix(in srgb, var(--ink) 9%, transparent);
+	/* The line down the sidebar's side. Gone in the themes where the two grounds are
+	   far enough apart to be told apart without one; the dark ones are not. */
+	--sidebar-edge: var(--line);
+	/* Under the pointer: the same wash, half as deep. */
+	--nav-hover-bg: color-mix(in srgb, var(--ink) 5%, transparent);
+
 	/* Spacing on a 4px grid. */
 	--s1: 0.25rem;
 	--s2: 0.5rem;
@@ -103,6 +114,14 @@
 	--s8: 4rem;
 
 	--radius-sm: 4px;
+	/* The checkbox. A rounded square rather than a ring: the ring carried the
+	   priority in its colour, and four colours of ring down a list was the loudest
+	   thing on the page. */
+	--radius-check: 5px;
+	--check-size: 18px;
+	/* Its edge, from the ink rather than from --line-strong: that is a divider's
+	   colour, and on the dark grounds an empty box drawn in it was all but gone. */
+	--check-line: color-mix(in srgb, var(--ink-faint) 60%, transparent);
 	--radius: 8px;
 	--radius-lg: 12px;
 	--radius-full: 999px;
@@ -111,6 +130,9 @@
 	   reads as calmer than the same surface floating on a drop shadow. */
 	--shadow: 0 1px 2px rgb(0 0 0 / 0.2);
 	--shadow-lg: 0 8px 32px rgb(0 0 0 / 0.35);
+
+	/* The one thing that does lift: the task being written or read, off its list. */
+	--shadow-card: 0 6px 24px rgb(0 0 0 / 0.28);
 
 	/* Motion. Fast enough to feel instant, slow enough to be seen. The
 	   complete-animation is the one place a longer curve earns its keep. */
@@ -134,6 +156,9 @@
  * out which half a new token belongs in.
  */
 [data-theme='dark'] {
+	/* For what the browser draws itself: the menus in a select, the calendar
+	   glyph in a date field, the scrollbars. Without it they stay light. */
+	color-scheme: dark;
 	--ground: #111312;
 	--surface: #171a19;
 	--surface-raised: #1d211f;
@@ -180,6 +205,7 @@
 
 /* Skumring — the same dark, turned warm, with amber where the green was. */
 [data-theme='dusk'] {
+	color-scheme: dark;
 	--ground: #14110f;
 	--surface: #1b1714;
 	--surface-raised: #221d19;
@@ -217,6 +243,7 @@
    selected menu item, selected note and section headings each get a fallback token
    so this theme can hit its colours without touching any other. */
 [data-theme='charcoal'] {
+	color-scheme: dark;
 	--ground: #1e1e1e;
 	--surface: #2a3033;
 	--surface-raised: #242b2e; /* the note list */
@@ -240,6 +267,8 @@
 	--editor-bg: #1e1e1e; /* the text field, a shade below the list */
 	--note-on-bg: #a78c26; /* a selected note in the list — gold */
 	--note-on-ink: #1e1e1e; /* dark text on the gold */
+	--nav-active-bg: #ffce35;
+	--sidebar-edge: transparent;
 	--nav-active-ink: #1e1e1e; /* dark text on the amber menu item */
 	--heading-ink: #8a8e90; /* PROJEKTER and the group names — quiet grey */
 	--note-group-bg: #2d3133; /* day separators take the menu's resting grey, not the darker ground */
@@ -258,7 +287,9 @@
 
 /* Papir — warm light, closer to paper than to a screen. */
 [data-theme='paper'] {
+	color-scheme: light;
 	--ground: #f6f1e7;
+	--sidebar-edge: transparent;
 	--surface: #fffcf6;
 	--surface-raised: #fffcf6;
 	--surface-sunken: #ece5d7;
@@ -284,6 +315,7 @@
 
 	--shadow: 0 1px 2px rgb(60 40 10 / 0.08);
 	--shadow-lg: 0 8px 32px rgb(60 40 10 / 0.14);
+	--shadow-card: 0 4px 20px rgb(60 40 10 / 0.1);
 }
 
 /*
@@ -295,6 +327,7 @@
  * at 60% grey is the first thing to disappear, and it is where dates live.
  */
 [data-theme='contrast'] {
+	color-scheme: light;
 	--ground: #ffffff;
 	--surface: #ffffff;
 	--surface-raised: #f2f2f2;
@@ -324,18 +357,20 @@
 }
 
 [data-theme='light'] {
-	--ground: #faf9f7;
-	--surface: #ffffff;
+	color-scheme: light;
+	--ground: #ffffff;
+	--sidebar-edge: transparent;
+	--surface: #f7f7f5;
 	--surface-raised: #ffffff;
-	--surface-sunken: #f2f1ee;
-	--line: #e5e3de;
-	--line-strong: #d3d0c9;
+	--surface-sunken: #f4f4f2;
+	--line: #ececea;
+	--line-strong: #c4c4c6;
 
-	--ink: #1c201e;
-	--ink-muted: #5f6763;
+	--ink: #1d1d1f;
+	--ink-muted: #55565a;
 	/* Was #8b918d at 3.1:1 — the worst of the five, and the theme most likely
 	   to be read in daylight. */
-	--ink-faint: #6e756f;
+	--ink-faint: #6b6b70;
 
 	--accent: #257552;
 	--accent-hover: #1f6a49;
@@ -352,6 +387,7 @@
 
 	--shadow: 0 1px 2px rgb(0 0 0 / 0.06);
 	--shadow-lg: 0 8px 32px rgb(0 0 0 / 0.12);
+	--shadow-card: 0 4px 20px rgb(0 0 0 / 0.09);
 }
 
 *,
@@ -386,7 +422,7 @@ h2,
 h3,
 h4 {
 	margin: 0;
-	font-weight: 560;
+	font-weight: 600;
 	letter-spacing: -0.015em;
 	line-height: 1.25;
 }
@@ -490,6 +526,43 @@ button {
 	select {
 		font-size: 16px !important;
 	}
+}
+
+/* A finger is wider than a pointer: the box grows, and everything that hangs from
+   the title's left edge is measured from it. */
+@media (hover: none) and (pointer: coarse) {
+	:root {
+		--check-size: 22px;
+		--radius-check: 6px;
+	}
+}
+
+/* The large title a phone's own apps open with. */
+@media (max-width: 820px) {
+	:root {
+		--text-2xl: 2rem;
+	}
+
+	/* The top bar is already the air above it. */
+	main .content .view {
+		padding-top: var(--s3);
+	}
+}
+
+/* The name of a part of a list. Small, in ordinary letters, over a hairline: enough
+   to find your place by and no more than that. One rule, because eight pages had
+   eight copies of it and they had begun to disagree. */
+.list-head {
+	display: flex;
+	align-items: baseline;
+	gap: var(--s2);
+	margin: 0 0 var(--s1);
+	padding: 0 var(--s2) 6px;
+	border-bottom: 1px solid var(--line);
+	font-size: var(--text-sm);
+	font-weight: 600;
+	letter-spacing: 0;
+	color: var(--ink);
 }
 
 .visually-hidden {

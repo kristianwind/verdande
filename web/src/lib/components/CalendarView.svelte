@@ -785,8 +785,6 @@
 		font-size: var(--text-xs);
 		font-weight: 400;
 		color: var(--ink-faint);
-		text-transform: uppercase;
-		letter-spacing: 0.06em;
 	}
 
 	header button {
@@ -838,8 +836,6 @@
 	.weekdays span {
 		font-size: var(--text-xs);
 		color: var(--ink-faint);
-		text-transform: uppercase;
-		letter-spacing: 0.06em;
 		padding: 0 var(--s2);
 	}
 
@@ -907,8 +903,6 @@
 	.head .wd {
 		display: block;
 		font-size: var(--text-xs);
-		text-transform: uppercase;
-		letter-spacing: 0.06em;
 		color: var(--ink-faint);
 	}
 
@@ -1091,8 +1085,6 @@
 		display: none;
 		font-size: var(--text-xs);
 		color: var(--ink-faint);
-		text-transform: uppercase;
-		letter-spacing: 0.06em;
 	}
 
 	/* Days from the neighbouring months stay visible but recede — removing them

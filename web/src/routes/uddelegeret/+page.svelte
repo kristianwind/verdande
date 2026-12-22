@@ -28,7 +28,10 @@
 	// yourself is the interesting one: it stops being delegated the moment it
 	// happens, which is exactly what this view should show.
 	const live = (person) =>
-		app.tasks.filter((t) => t.assignee_id === person.user_id && !t.completed);
+		app.tasks.filter((task) => {
+			const at = app.placed(task);
+			return at.assignee_id === person.user_id && !at.completed;
+		});
 </script>
 
 <div class="view">
@@ -38,7 +41,7 @@
 		{@const tasks = live(person)}
 		{#if tasks.length}
 			<section>
-				<h2>
+				<h2 class="list-head">
 					<span class="avatar" style="background: {person.avatar_color}">
 						{person.name[0]?.toUpperCase() ?? '?'}
 					</span>
@@ -46,7 +49,7 @@
 					<span class="count">{tasks.length}</span>
 				</h2>
 				{#each tasks as task (task.id)}
-					<TaskRow {task} />
+					<TaskRow {task} place />
 				{/each}
 			</section>
 		{/if}
@@ -79,15 +82,7 @@
 	/* The person is the heading, so their face is part of it rather than a
 	   decoration beside it. */
 	h2 {
-		display: flex;
 		align-items: center;
-		gap: var(--s2);
-		font-size: var(--text-sm);
-		font-weight: 560;
-		color: var(--ink-muted);
-		padding: 0 var(--s2) var(--s2);
-		border-bottom: 1px solid var(--line);
-		margin-bottom: var(--s2);
 	}
 
 	.avatar {

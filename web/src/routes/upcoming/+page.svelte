@@ -75,7 +75,10 @@
 	// immediately rather than on the next load. It is also what makes a task
 	// dragged from one day to another land in its new section straight away: the
 	// day it belongs to is decided here, not by which list the server put it in.
-	const live = (date) => app.tasks.filter((t) => t.due_date === date && !t.completed);
+	const live = (date) => app.tasks.filter((task) => {
+			const at = app.placed(task);
+			return at.due_date === date && !at.completed;
+		});
 
 	// --- dragging a task onto another day -------------------------------------------
 
@@ -141,7 +144,7 @@
 				ondragleave={() => (over = null)}
 				ondrop={(e) => onDrop(e, day.date)}
 			>
-				<h2>
+				<h2 class="list-head">
 					{heading(day.date)}
 					{#if week}<span class="week">{week}</span>{/if}
 				</h2>
@@ -150,11 +153,11 @@
 						<!-- svelte-ignore a11y_no_static_element_interactions -->
 						<div
 							class="row"
-							draggable="true"
+							draggable={!(app.detailInline && app.detailId === task.id)}
 							ondragstart={(e) => startDrag(e, TASK, task.id)}
 							ondragend={() => (over = null)}
 						>
-							<TaskRow {task} />
+							<TaskRow {task} place day={day.date} />
 						</div>
 					{/each}
 				{:else}
@@ -244,27 +247,13 @@
 		cursor: grab;
 	}
 
-	h2 {
-		display: flex;
-		align-items: baseline;
-		justify-content: space-between;
-		gap: var(--s2);
-		font-size: var(--text-xs);
-		font-weight: 560;
-		text-transform: uppercase;
-		letter-spacing: 0.06em;
-		color: var(--ink-faint);
-		padding: 0 var(--s2) var(--s2);
-		border-bottom: 1px solid var(--line);
-		margin-bottom: var(--s2);
-	}
 
 	/* Lighter than the day it sits beside: it is there to be found when you are
 	   lost in the fourth week, not read on every row. */
 	.week {
+		margin-left: auto;
 		font-weight: 400;
-		letter-spacing: 0.04em;
-		opacity: 0.7;
+		color: var(--ink-faint);
 	}
 
 	/* An em dash rather than "ingen opgaver": seven repetitions of a sentence is

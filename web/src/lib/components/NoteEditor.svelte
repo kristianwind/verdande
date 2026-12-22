@@ -1884,8 +1884,6 @@
 		top: 4px;
 		right: 8px;
 		font-size: 0.625rem;
-		letter-spacing: 0.06em;
-		text-transform: uppercase;
 		color: #5a656e;
 	}
 

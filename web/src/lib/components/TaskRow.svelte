@@ -3,20 +3,51 @@
 	 * One task.
 	 *
 	 * The checkbox is the component's whole reason for existing, so it gets the
-	 * care: a ring that fills, a checkmark that draws itself, and then the row
+	 * care: a square that fills, a checkmark that draws itself, and then the row
 	 * fading out. The animation runs to completion locally *before* the row is
 	 * removed from the list, because a row that vanishes the instant it is clicked
 	 * feels like a mis-click rather than an accomplishment.
+	 *
+	 * The title leads and everything else stands back: which project it is in goes
+	 * under it, and what it is tagged with and when it is due go to the far side,
+	 * in the quiet ink. Opened, the row *becomes* the task — see TaskDetail.
 	 */
-	import { app } from '$lib/stores.svelte.js';
+	import { app, projectName } from '$lib/stores.svelte.js';
+	import { colorVar } from '$lib/colors.js';
+	import TaskDetail from './TaskDetail.svelte';
 	import { t, tag } from '$lib/i18n.svelte.js';
 	import { repeatLabel } from '$lib/when.js';
 	import { linkify } from '$lib/linkify.js';
 
-	// `place` is the project's name, for a list whose rows come from everywhere —
-	// Alle opgaver by priority or by date. Inside a project it is left out, where it
-	// would be the heading repeated on every row.
-	let { task, onedit, place = '' } = $props();
+	let {
+		task,
+		onedit,
+		/**
+		 * Whether to say which project it is in, for a list whose rows come from
+		 * everywhere. Inside a project it is left out, where it would be the heading
+		 * repeated on every row — and the Inbox is never named, because "not filed
+		 * anywhere yet" is what a row with no project already says.
+		 */
+		place = false,
+		/** The date the heading above already gives, so the row need not repeat it. */
+		day = '',
+		/** Off where the list has a column for the time itself: see Tidsplan. */
+		clock = true,
+		/** Off where there is no room to: a card on a board opens at the side. */
+		unfolds = true
+	} = $props();
+
+	let project = $derived.by(() => {
+		if (!place) return null;
+		const found = app.projectById(task.project_id);
+		return found && !found.is_inbox ? found : null;
+	});
+
+	$effect(() => {
+		if (unfolds) return app.rowMounted(task.id);
+	});
+
+	let opened = $derived(unfolds && app.detailInline && app.detailId === task.id);
 
 	let repeats = $derived(repeatLabel(task.recurrence_rule, task.recurrence_text));
 
@@ -58,9 +89,9 @@
 
 	// Only when it is somebody else's: see app.assigneeOf.
 	let assignee = $derived(app.assigneeOf(task));
-	let due = $derived(dueLabel(task.due_date));
+	let due = $derived(task.due_date === day && day ? null : dueLabel(task.due_date));
 	let time = $derived(
-		task.due_datetime
+		clock && task.due_datetime
 			? new Date(task.due_datetime).toLocaleTimeString(tag(), {
 					hour: '2-digit',
 					minute: '2-digit'
@@ -89,142 +120,171 @@
 	class:leaving
 	class:completed={task.completed}
 	class:snoozed
+	class:opened
 	data-priority={task.priority}
 >
-	<button
-		class="check"
-		class:checked={task.completed || leaving}
-		onclick={toggle}
-		aria-label={task.completed ? t('task.reopen') : t('task.complete')}
-		title={priorityLabel(task.priority)}
-	>
-		<svg viewBox="0 0 24 24" aria-hidden="true">
-			<path class="tick" d="M6 12.5l4 4 8-8.5" />
-		</svg>
-	</button>
-
-	<!-- A URL pasted into the title or the description is clickable, without the
-	     text ever having been anything but plain text. The link is a real <a>, which
-	     an <a> in a <button> may not be — so the body is a role=button rather than a
-	     button, and each link stops its click from also opening the task. Clicking
-	     any plain text still opens it. -->
-	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	<div
-		class="body"
-		role="button"
-		tabindex="0"
-		onclick={() => (onedit ? onedit(task) : app.openDetail(task.id))}
-		onkeydown={(e) => {
-			if (e.key === 'Enter' || e.key === ' ') {
-				e.preventDefault();
-				onedit ? onedit(task) : app.openDetail(task.id);
-			}
-		}}
-	>
-		<span class="content"
-			>{#each linkify(task.content) as run}{#if run.href}<a
-						class="tlink"
-						href={run.href}
-						target="_blank"
-						rel="noopener noreferrer"
-						onclick={(e) => e.stopPropagation()}>{run.text}</a
-					>{:else}{run.text}{/if}{/each}</span
+	{#if opened}
+		<TaskDetail
+			{task}
+			inline
+			onclose={() => app.closeDetail()}
+			oncomplete={() => {
+				app.closeDetail();
+				toggle();
+			}}
+		/>
+	{:else}
+		<button
+			class="check"
+			class:checked={task.completed || leaving}
+			onclick={toggle}
+			aria-label={task.completed ? t('task.reopen') : t('task.complete')}
+			title={priorityLabel(task.priority)}
 		>
+			<svg viewBox="0 0 24 24" aria-hidden="true">
+				<path class="tick" d="M6 12.5l4 4 8-8.5" />
+			</svg>
+		</button>
 
-		{#if task.description}
-			<span class="description"
-				>{#each linkify(task.description) as run}{#if run.href}<a
-							class="tlink"
-							href={run.href}
-							target="_blank"
-							rel="noopener noreferrer"
-							onclick={(e) => e.stopPropagation()}>{run.text}</a
-						>{:else}{run.text}{/if}{/each}</span
-			>
-		{/if}
-
-		{#if place || assignee || due || task.labels?.length || repeats || task.subtask_count || task.attachment_count}
-			<span class="meta">
-				{#if place}
-					<span class="place">{place}</span>
-				{/if}
-				{#if assignee}
-					<!-- First in the row, because "who" changes what the rest of the line
-					     means: a date on somebody else's task is their deadline, not
-					     yours. The hand-off arrow marks it as delegated — out of your
-					     hands and into theirs — so a list reads at a glance as which are
-					     yours to do and which you are waiting on. -->
-					<span class="assignee" title={t('task.delegatedTo', { name: assignee.name })}>
-						<svg class="handoff" viewBox="0 0 24 24" aria-hidden="true">
-							<path d="M13 5l7 7-7 7" />
-							<path d="M20 12H4" />
-						</svg>
-						<span class="face" style="background: {assignee.avatar_color}">
-							{assignee.name[0]?.toUpperCase() ?? '?'}
-						</span>
-						{assignee.name}
-					</span>
-				{/if}
-				{#if snoozed}
-					<span class="snooze-mark" title={t('task.snoozedUntil', { when: snoozedLabel })}>
-						<svg viewBox="0 0 24 24" aria-hidden="true">
-							<path d="M4 6h8l-8 8h8" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
-						</svg>
-						{snoozedLabel}
-					</span>
-				{/if}
-				{#if due}
-					<span class="due" data-tone={due.tone}>
-						{due.text}{#if time}&nbsp;{time}{/if}
-					</span>
-				{/if}
-				{#if repeats}
-					<span class="repeat" title={t('task.repeats', { rule: repeats })}>
-						<svg viewBox="0 0 24 24" aria-hidden="true">
-							<path d="M17 2l4 4-4 4" />
-							<path d="M3 11V9a4 4 0 014-4h14" />
-							<path d="M7 22l-4-4 4-4" />
-							<path d="M21 13v2a4 4 0 01-4 4H3" />
-						</svg>
-						{repeats}
-					</span>
-				{/if}
-				<!-- What is underneath, said as a fraction rather than a total: "3" tells
-				     you there is something there, "1/3" tells you whether there is
-				     anything left to do, which is the question the list is for. -->
-				{#if task.subtask_count}
-					<span
-						class="badge"
-						class:all-done={task.subtask_done === task.subtask_count}
-						title={t('task.subtasks', { done: task.subtask_done, total: task.subtask_count })}
+		<!-- A URL pasted into the title or the description is clickable, without the
+		     text ever having been anything but plain text. The link is a real <a>, which
+		     an <a> in a <button> may not be — so the body is a role=button rather than a
+		     button, and each link stops its click from also opening the task. Clicking
+		     any plain text still opens it. -->
+		<!-- svelte-ignore a11y_no_static_element_interactions -->
+		<div
+			class="body"
+			role="button"
+			tabindex="0"
+			onclick={() => (onedit ? onedit(task) : app.openDetail(task.id))}
+			onkeydown={(e) => {
+				if (e.key === 'Enter' || e.key === ' ') {
+					e.preventDefault();
+					onedit ? onedit(task) : app.openDetail(task.id);
+				}
+			}}
+		>
+			<span class="text">
+				<span class="content"
+					>{#each linkify(task.content) as run}{#if run.href}<a
+								class="tlink"
+								href={run.href}
+								target="_blank"
+								rel="noopener noreferrer"
+								onclick={(e) => e.stopPropagation()}>{run.text}</a
+							>{:else}{run.text}{/if}{/each}</span
+				>
+				{#if task.description}
+					<span class="description"
+						>{#each linkify(task.description) as run}{#if run.href}<a
+									class="tlink"
+									href={run.href}
+									target="_blank"
+									rel="noopener noreferrer"
+									onclick={(e) => e.stopPropagation()}>{run.text}</a
+								>{:else}{run.text}{/if}{/each}</span
 					>
-						<svg viewBox="0 0 24 24" aria-hidden="true">
-							<path d="M9 6h11" />
-							<path d="M9 12h11" />
-							<path d="M9 18h11" />
-							<path d="M4 6l1 1 2-2" />
-							<path d="M4 12l1 1 2-2" />
-							<path d="M4 18l1 1 2-2" />
-						</svg>
-						{task.subtask_done}/{task.subtask_count}
+				{/if}
+
+				{#if project || assignee || snoozed || repeats || task.subtask_count || task.attachment_count}
+					<span class="meta">
+						{#if project}
+							<span class="place">
+								<span class="dot" style="background: {colorVar(project.color)}" aria-hidden="true"
+								></span>
+								{projectName(project)}
+							</span>
+						{/if}
+						{#if assignee}
+							<!-- First in the row, because "who" changes what the rest of the line
+							     means: a date on somebody else's task is their deadline, not
+							     yours. The hand-off arrow marks it as delegated — out of your
+							     hands and into theirs — so a list reads at a glance as which are
+							     yours to do and which you are waiting on. -->
+							<span class="assignee" title={t('task.delegatedTo', { name: assignee.name })}>
+								<svg class="handoff" viewBox="0 0 24 24" aria-hidden="true">
+									<path d="M13 5l7 7-7 7" />
+									<path d="M20 12H4" />
+								</svg>
+								<span class="face" style="background: {assignee.avatar_color}">
+									{assignee.name[0]?.toUpperCase() ?? '?'}
+								</span>
+								{assignee.name}
+							</span>
+						{/if}
+						{#if snoozed}
+							<span class="snooze-mark" title={t('task.snoozedUntil', { when: snoozedLabel })}>
+								<svg viewBox="0 0 24 24" aria-hidden="true">
+									<path d="M4 6h8l-8 8h8" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
+								</svg>
+								{snoozedLabel}
+							</span>
+						{/if}
+						{#if repeats}
+							<span class="repeat" title={t('task.repeats', { rule: repeats })}>
+								<svg viewBox="0 0 24 24" aria-hidden="true">
+									<path d="M17 2l4 4-4 4" />
+									<path d="M3 11V9a4 4 0 014-4h14" />
+									<path d="M7 22l-4-4 4-4" />
+									<path d="M21 13v2a4 4 0 01-4 4H3" />
+								</svg>
+								{repeats}
+							</span>
+						{/if}
+						<!-- What is underneath, said as a fraction rather than a total: "3" tells
+						     you there is something there, "1/3" tells you whether there is
+						     anything left to do, which is the question the list is for. -->
+						{#if task.subtask_count}
+							<span
+								class="badge"
+								class:all-done={task.subtask_done === task.subtask_count}
+								title={t('task.subtasks', { done: task.subtask_done ?? 0, total: task.subtask_count })}
+							>
+								<svg viewBox="0 0 24 24" aria-hidden="true">
+									<path d="M9 6h11" />
+									<path d="M9 12h11" />
+									<path d="M9 18h11" />
+									<path d="M4 6l1 1 2-2" />
+									<path d="M4 12l1 1 2-2" />
+									<path d="M4 18l1 1 2-2" />
+								</svg>
+								{task.subtask_done ?? 0}/{task.subtask_count}
+							</span>
+						{/if}
+						{#if task.attachment_count}
+							<span class="badge" title={t('task.attachments', { n: task.attachment_count })}>
+								<svg viewBox="0 0 24 24" aria-hidden="true">
+									<path
+										d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48"
+									/>
+								</svg>
+								{task.attachment_count}
+							</span>
+						{/if}
 					</span>
 				{/if}
-				{#if task.attachment_count}
-					<span class="badge" title={t('task.attachments', { n: task.attachment_count })}>
-						<svg viewBox="0 0 24 24" aria-hidden="true">
-							<path
-								d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48"
-							/>
-						</svg>
-						{task.attachment_count}
-					</span>
-				{/if}
-				{#each task.labels ?? [] as label}
-					<span class="label">{label}</span>
-				{/each}
 			</span>
-		{/if}
-	</div>
+
+			{#if due || time || task.labels?.length || (task.priority > 1 && task.priority < 4)}
+				<span class="side">
+					{#each task.labels ?? [] as label}
+						<span class="label">{label}</span>
+					{/each}
+					<!-- Priority 1 is the red edge on the box. The two below it are said in
+					     two quiet characters: they were a colour of ring each, and a list of
+					     orange and blue rings shouted louder than anything written in it. -->
+					{#if task.priority > 1 && task.priority < 4}
+						<span class="prio" title={priorityLabel(task.priority)}>P{task.priority}</span>
+					{/if}
+					{#if due || time}
+						<span class="due" data-tone={due?.tone ?? 'today'}>
+							{#if due}{due.text}{/if}{#if due && time}&nbsp;{/if}{#if time}{time}{/if}
+						</span>
+					{/if}
+				</span>
+			{/if}
+		</div>
+	{/if}
 </div>
 
 <style>
@@ -232,9 +292,9 @@
 		display: flex;
 		gap: var(--s3);
 		align-items: flex-start;
-		padding: var(--s3) var(--s2);
-		border-bottom: 1px solid var(--line);
+		padding: var(--s2);
 		border-radius: var(--radius);
+		container-type: inline-size;
 		transition:
 			opacity var(--medium) var(--ease),
 			transform var(--medium) var(--ease);
@@ -249,6 +309,17 @@
 		.row:hover {
 			background: var(--surface);
 		}
+	}
+
+	/* Opened, the row is the card: it brings its own padding and its own ground, and
+	   stands a little proud of the list it is still part of. */
+	.row.opened {
+		display: block;
+		container-type: normal;
+		padding: 0;
+		margin: var(--s3) 0;
+		background: none;
+		cursor: default;
 	}
 
 	/* The exit: a short lift and fade, so completing something reads as the task
@@ -286,11 +357,11 @@
 
 	.check {
 		flex: none;
-		width: 20px;
-		height: 20px;
+		width: var(--check-size);
+		height: var(--check-size);
 		margin-top: 2px;
-		border: 1.5px solid var(--line-strong);
-		border-radius: var(--radius-full);
+		border: 1.5px solid var(--check-line);
+		border-radius: var(--radius-check);
 		display: grid;
 		place-items: center;
 		transition:
@@ -299,19 +370,10 @@
 			transform var(--fast) var(--ease);
 	}
 
-	/* Priority is carried by the checkbox ring rather than by a separate badge:
-	   it is the thing your eye is already going to, and one signal beats two. */
+	/* Only the first priority colours the box, and only its edge. Red is reserved
+	   for it, so one red square in a list is the thing the eye goes to. */
 	.row[data-priority='1'] .check {
 		border-color: var(--p1);
-		background: color-mix(in srgb, var(--p1) 12%, transparent);
-	}
-	.row[data-priority='2'] .check {
-		border-color: var(--p2);
-		background: color-mix(in srgb, var(--p2) 12%, transparent);
-	}
-	.row[data-priority='3'] .check {
-		border-color: var(--p3);
-		background: color-mix(in srgb, var(--p3) 12%, transparent);
 	}
 
 	.check:hover {
@@ -325,8 +387,8 @@
 	}
 
 	.check svg {
-		width: 14px;
-		height: 14px;
+		width: 13px;
+		height: 13px;
 		fill: none;
 		stroke: var(--accent-ink);
 		stroke-width: 2.5;
@@ -349,12 +411,34 @@
 	.body {
 		flex: 1;
 		display: flex;
-		flex-direction: column;
-		gap: 2px;
+		align-items: baseline;
+		gap: 2px var(--s4);
 		text-align: left;
 		min-width: 0;
 		cursor: pointer;
 		border-radius: var(--radius-sm);
+	}
+
+	.text {
+		flex: 1;
+		display: flex;
+		flex-direction: column;
+		gap: 1px;
+		min-width: 0;
+	}
+
+	/* The far side: what it is tagged with and when. Faint, and it gives way before
+	   the title does — a label may be cut short, a title may not. */
+	.side {
+		flex: 0 1 auto;
+		max-width: 45%;
+		display: flex;
+		align-items: baseline;
+		justify-content: flex-end;
+		gap: var(--s3);
+		min-width: 0;
+		font-size: var(--text-xs);
+		color: var(--ink-faint);
 	}
 
 	.body:focus-visible {
@@ -386,7 +470,7 @@
 		font-size: var(--text-sm);
 		color: var(--ink-muted);
 		display: -webkit-box;
-		-webkit-line-clamp: 2;
+		-webkit-line-clamp: 1;
 		-webkit-box-orient: vertical;
 		overflow: hidden;
 	}
@@ -394,24 +478,38 @@
 	.meta {
 		display: flex;
 		flex-wrap: wrap;
-		gap: var(--s2);
+		gap: 2px var(--s3);
 		align-items: center;
-		margin-top: var(--s1);
 		font-size: var(--text-xs);
+		color: var(--ink-faint);
 	}
 
 	.place {
-		color: var(--ink-faint);
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+	}
+
+	.dot {
+		width: 7px;
+		height: 7px;
+		border-radius: var(--radius-full);
+		flex: none;
+	}
+
+	.due {
+		white-space: nowrap;
+		flex: none;
+	}
+
+	.prio {
+		flex: none;
 	}
 
 	.due[data-tone='overdue'] {
 		color: var(--p1);
 	}
 	.due[data-tone='today'] {
-		color: var(--accent);
-	}
-	.due[data-tone='soon'],
-	.due[data-tone='later'] {
 		color: var(--ink-muted);
 	}
 
@@ -419,7 +517,6 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 3px;
-		color: var(--ink-muted);
 	}
 
 	.repeat svg {
@@ -437,10 +534,6 @@
 		align-items: center;
 		gap: 4px;
 		color: var(--ink-muted);
-		background: var(--surface-raised);
-		border: 1px solid var(--line);
-		border-radius: var(--radius-full);
-		padding: 1px var(--s2) 1px 4px;
 	}
 
 	/* The delegation mark: an arrow leaving, in the accent so the chip reads as
@@ -495,10 +588,35 @@
 	}
 
 	.label {
-		color: var(--ink-muted);
-		background: var(--surface-raised);
-		border: 1px solid var(--line);
-		padding: 1px var(--s2);
-		border-radius: var(--radius-full);
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	/* A narrow row has no far side: it goes under the title. Measured on the row and
+	   not on the window, since a card on a board is as narrow as a phone is. */
+	@container (max-width: 480px) {
+		.body {
+			flex-wrap: wrap;
+			gap: 1px var(--s3);
+		}
+
+		/* Its parts join the row directly, so the project and the date can share a
+		   line where there is room for both. */
+		.text {
+			display: contents;
+		}
+
+		.content,
+		.description {
+			flex: 0 0 100%;
+		}
+
+		.side {
+			max-width: 100%;
+			justify-content: flex-start;
+			flex-wrap: wrap;
+		}
 	}
 </style>

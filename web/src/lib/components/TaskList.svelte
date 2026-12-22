@@ -126,8 +126,9 @@
 	const snoozedNow = (t) => t.snoozed_until && new Date(t.snoozed_until) > new Date();
 	let ordered = $derived(
 		[...tasks].sort((a, b) => {
-			const sa = snoozedNow(a) ? 1 : 0;
-			const sb = snoozedNow(b) ? 1 : 0;
+			// `placed`: snoozing the open one must not sink it out from under the card.
+			const sa = snoozedNow(app.placed(a)) ? 1 : 0;
+			const sb = snoozedNow(app.placed(b)) ? 1 : 0;
 			if (sa !== sb) return sa - sb;
 			return a.sort_order - b.sort_order;
 		})
@@ -141,7 +142,7 @@
 		class:dragging={draggingId === task.id}
 		class:drop-above={overId === task.id && !overBelow}
 		class:drop-below={overId === task.id && overBelow}
-		draggable={canEdit}
+		draggable={canEdit && !(app.detailInline && app.detailId === task.id)}
 		ondragstart={(e) => onDragStart(e, task)}
 		ondragend={() => {
 			draggingId = null;
