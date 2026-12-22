@@ -1703,7 +1703,7 @@ test('kalenderen virker uden en forbundet Google-konto', async ({ page }) => {
 	// says where to go about it.
 	await expect(page.getByText('Ingen kalender er forbundet endnu.')).toBeVisible();
 	await expect(
-		page.locator('a[href="/indstillinger/integrationer"]').first()
+		page.locator('a[href="/indstillinger/integrationer#abonnementer"]').first()
 	).toBeVisible();
 
 	// The week is the same grid with a different span, and switching to it must not
@@ -4617,8 +4617,9 @@ test('adresserne på integrationssiden kan ses helt på en telefon', async ({ pa
 				subscriptions: [
 					{
 						id: '0198f000-0000-7000-8000-000000000001',
-						provider: 'ics',
-						account: 'kw@netic.dk',
+						name: 'Arbejdskalenderen',
+						colour: '#3b82c4',
+						shown: true,
 						url:
 							'https://calendar.google.com/calendar/ical/kw%40netic.dk/private-3f9a1c7e5b2d4a6f8c0e1d2b3a4f5e6d/basic.ics',
 						created_at: '2026-09-01T09:00:00+02:00'
@@ -4631,7 +4632,7 @@ test('adresserne på integrationssiden kan ses helt på en telefon', async ({ pa
 	// En iPhone i stående format. Bredden er det eneste, der betyder noget her.
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.goto('/indstillinger/integrationer');
-	await expect(page.getByText('kw@netic.dk')).toBeVisible();
+	await expect(page.getByLabel('Kalenderens navn')).toHaveValue('Arbejdskalenderen');
 
 	// `.content` og ikke dokumentet. Skallen holder selv siden på skærmens bredde,
 	// så documentElement måler 390 uanset hvad — det er indholdsspalten indeni, der

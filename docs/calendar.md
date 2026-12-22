@@ -22,8 +22,8 @@ week and month.
 
 ## Subscribing to a calendar
 
-**Settings → Integrations → Subscriptions.** Paste an address and it is fetched at
-once.
+**Settings → Integrations → Calendars from an address.** Paste one address or
+several, one on each line, and they are fetched at once.
 
 This works with anything that publishes an `.ics` file: public holidays, a club's
 fixtures, a shared calendar from work, your own calendar's secret address from
@@ -31,11 +31,26 @@ Google, Apple or Fastmail.
 
 - **`webcal://` addresses work.** They are the same URL over https with a scheme
   that makes a desktop hand it to the calendar app; it is rewritten for you.
-- **Several at a time.** Unlike the Google connection, which is one account, a
-  subscription is one address and you can have as many as you like.
+- **As many as you like.** Each has its own name and colour, and both can be changed.
+- **Turn one on and off** with the buttons above the calendar. It stays that way until
+  you change it back.
 - **Read-only, refreshed every fifteen minutes.**
 - The address is fetched once before it is stored, so a typo tells you now rather
-  than by silently never filling.
+  than by silently never filling. One that is refused stays in the field with the
+  reason under it.
+- **Repeating events** are shown each time they happen, with the ones that were moved
+  or cancelled.
+- **Time zones** are worked out, including the names Outlook uses, and shown in your
+  own.
+- **If a calendar stops answering**, what was read last stays, and both the calendar
+  page and the panel say that it is not up to date.
+
+Where to find the address:
+
+- **iCloud:** in Calendar, share the calendar as a *public calendar* and copy the link.
+- **Google:** the calendar's settings, *Secret address in iCal format*.
+- **Outlook:** *Settings → Calendar → Shared calendars → Publish a calendar*, the ICS
+  link. A workplace may have turned this off.
 
 !!! note "This is the way in for a private account"
     If the instance's Google registration is *Internal*, Google refuses accounts
@@ -82,10 +97,9 @@ without logging in, because a calendar client cannot sign in. Rotate it from
 ## What it does not do
 
 - **It does not write to a connected calendar.** Events are a copy.
-- **It does not expand repeating events** from a subscribed file. A weekly meeting
-  in somebody else's calendar is stored as its first occurrence.
-- **It does not resolve named time zones** from a subscribed file. An event carrying
-  `TZID=Europe/Copenhagen` shows the clock the file wrote, rather than one this
-  server has moved.
+- **It does not fetch from a private network.** A calendar on an address that is only
+  reachable at home cannot be subscribed to.
+- **It does not repeat an event more often than daily** from a subscribed file. A rule
+  that says every hour is shown as its first occurrence.
 - **Only Google, and only reading**, for account connections. Everything else goes
   through a subscription.

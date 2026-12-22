@@ -2300,11 +2300,45 @@ paths:
       responses:
         "201":
           description: Subscribed, and fetched once.
-        "422": { $ref: "#/components/responses/Validation" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CalendarSubscription" }
+        "422":
+          description: >
+            The address was refused. `fields.url` is one of the codes described under
+            `error` in CalendarSubscription, or `address` (not an address), `private`
+            (on a private network) or `duplicate` (already subscribed to).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
 
   /api/v1/calendar/subscriptions/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
+    patch:
+      tags: [calendar]
+      summary: Rename it, give it another colour, or turn it on and off.
+      description: >
+        Only the fields that are sent are changed. A name given here is kept when the
+        calendar changes its own.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, maxLength: 120 }
+                colour: { type: string, description: "Hex, as `#3b82c4`." }
+                shown: { type: boolean }
+      responses:
+        "200":
+          description: Changed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CalendarSubscription" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Validation" }
     delete:
       tags: [calendar]
       summary: Stop subscribing. The cached events go with it.
@@ -4914,6 +4948,10 @@ components:
               calendars:
                 type: array
                 items: { $ref: "#/components/schemas/Calendar" }
+              subscriptions:
+                type: array
+                description: The calendars read from an address. There whether or not Google is connected.
+                items: { $ref: "#/components/schemas/CalendarSubscription" }
     ImportResult:
       description: Created
       content:
@@ -4966,11 +5004,31 @@ components:
             interface knows which calendars could even be offered.
         shown: { type: boolean }
 
+    CalendarSubscription:
+      type: object
+      description: One calendar read from an ICS or webcal address.
+      properties:
+        id: { type: string }
+        calendar_id: { type: string, description: "What its events carry as `calendar_id`." }
+        name: { type: string }
+        url: { type: string, description: "Often a secret in itself: whoever holds it can read the calendar." }
+        colour: { type: string, description: "Hex, as `#3b82c4`." }
+        shown: { type: boolean }
+        error:
+          type: string
+          description: >
+            Why the last fetch failed, or empty. `unreachable`, `not_calendar`,
+            `too_much`, or `http:` and the status the server answered with. The events
+            read before it failed are kept.
+        last_sync_at: { type: string, format: date-time, description: "The last fetch that worked." }
+        created_at: { type: string, format: date-time }
+
     CalendarEvent:
       type: object
       description: >
-        One occurrence, in the shape a grid asks about. A recurrence is expanded by
-        Google into its occurrences, so what arrives here is a day, not a rule.
+        One occurrence, in the shape a grid asks about. A recurrence is expanded into
+        its occurrences, by Google or by verdande for a subscription, so what arrives
+        here is a day, not a rule.
       properties:
         id: { type: string }
         calendar_id: { type: string }
@@ -4992,7 +5050,7 @@ components:
             reader.
         all_day: { type: boolean }
         location: { type: string }
-        url: { type: string, description: "Opens the event in Google's own interface." }
+        url: { type: string, description: "Opens the event where it came from, when it says where that is." }
         calendar_name: { type: string }
         colour: { type: string }
 
