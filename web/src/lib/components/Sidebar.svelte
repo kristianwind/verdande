@@ -496,14 +496,20 @@
 
 <nav class="sidebar" aria-label={t('nav.main')}>
 	<div class="brand">
-		<!-- The mark — ᚹ Wunjo for Verdande, ð for Urd. Not two runes, though it
-		     was meant to be: uruz is already another of this author's apps and
-		     carries that glyph. See web/static/urd-icon.svg.
+		<!-- The mark: the circle that is about to close for Verdande, ð for Urd. See
+		     web/static/icon.svg and urd-icon.svg, which draw the same two.
 
-		     Both come from the store rather than from here, because the two editions
+		     Which one comes from the store rather than from here, because the two editions
 		     of this program are two products with two names, and a wordmark is the
 		     one place a reader decides which one they are looking at. -->
-		<span class="rune" aria-hidden="true">{app.productMark}</span>
+		{#if app.showsUrd}
+			<span class="rune" aria-hidden="true">ð</span>
+		{:else}
+			<svg class="logo" viewBox="10 10 44 44" aria-hidden="true">
+				<path d="M32 14A18 18 0 1 0 50 32" fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round" />
+				<circle cx="45.2" cy="18.8" r="5" fill="currentColor" opacity="0.55" />
+			</svg>
+		{/if}
 		<span class="name">{app.productSlug}</span>
 	</div>
 
@@ -1312,6 +1318,13 @@
 	.find kbd {
 		font-family: inherit;
 		font-size: var(--text-xs);
+	}
+
+	.logo {
+		flex: none;
+		width: 22px;
+		height: 22px;
+		color: var(--accent);
 	}
 
 	.rune {

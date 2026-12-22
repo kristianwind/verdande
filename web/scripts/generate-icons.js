@@ -36,6 +36,9 @@ const SIZES = [
 const SETS = [
 	{
 		source: 'static/icon.svg',
+		// The big one is also the maskable one, and Safari rounds the touch icon itself.
+		// Corners already in the picture would show as white wedges inside their masks.
+		square: ['-512.png', '-apple-touch.png'],
 		out: {
 			'-192.png': 'static/icon-192.png',
 			'-512.png': 'static/icon-512.png',
@@ -56,14 +59,15 @@ const browser = await chromium.launch();
 const page = await browser.newPage();
 
 for (const set of SETS) {
-	const svg = readFileSync(set.source, 'utf8');
+	const source = readFileSync(set.source, 'utf8');
 	for (const { suffix, size } of SIZES) {
 		const file = set.out[suffix];
+		const svg = set.square?.includes(suffix) ? source.replace(/ rx="[^"]*"/, '') : source;
 		await page.setViewportSize({ width: size, height: size });
 		await page.setContent(
 			`<style>html,body{margin:0;padding:0}svg{display:block;width:${size}px;height:${size}px}</style>${svg}`
 		);
-		writeFileSync(file, await page.locator('svg').screenshot());
+		writeFileSync(file, await page.locator('svg').screenshot({ omitBackground: !!set.square }));
 		console.log(`${file}  ${size}×${size}`);
 	}
 }

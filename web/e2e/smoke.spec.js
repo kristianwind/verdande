@@ -4402,6 +4402,50 @@ test('notelisten grupperer favoritter og datoer, også i arkivet', async ({ page
 	expect(trouble).toEqual([]);
 });
 
+/** To linjer pr. note: hvor den hører til står der kun, når det siger noget. */
+test('en note viser sit projekt i listen, og en uden projekt viser ingenting', async ({ page }) => {
+	const trouble = watchForTrouble(page);
+	await page.goto('/noter');
+	await page.evaluate(async () => {
+		const call = async (path, body) =>
+			(
+				await fetch('/api/v1' + path, {
+					method: 'POST',
+					credentials: 'include',
+					headers: { 'Content-Type': 'application/json', 'Sec-Fetch-Site': 'same-origin' },
+					body: JSON.stringify(body)
+				})
+			).json();
+		const project = await call('/projects', { name: 'Listeprojekt' });
+		await call('/notes', { body: '# Lagt til side\n\nMed projekt.\n', project_id: project.id });
+		await call('/notes', { body: '# Uden sted\n\n```\nssh vært\n```\n' });
+	});
+	await page.reload();
+
+	const row = (title) => page.locator('.notes button.row').filter({ hasText: title }).first();
+	await expect(row('Lagt til side').locator('.filed')).toHaveText('Listeprojekt');
+	await expect(row('Uden sted')).toBeVisible();
+	await expect(row('Uden sted').locator('.filed')).toHaveCount(0);
+	// Koden, men ikke hegnet om den.
+	await expect(row('Uden sted').locator('.snippet')).toHaveText('ssh vært');
+
+	// Den åbne note er fyldt med accentfarven, og kun den.
+	await row('Uden sted').click();
+	await page.mouse.move(0, 0);
+	const fill = (title) => row(title).evaluate((el) => getComputedStyle(el).backgroundColor);
+	const accent = await page.evaluate(() => {
+		const el = document.body.appendChild(document.createElement('i'));
+		el.style.background = 'var(--accent)';
+		const colour = getComputedStyle(el).backgroundColor;
+		el.remove();
+		return colour;
+	});
+	await expect.poll(() => fill('Uden sted')).toBe(accent);
+	expect(await fill('Lagt til side')).toBe('rgba(0, 0, 0, 0)');
+
+	expect(trouble).toEqual([]);
+});
+
 /**
  * Et projekts kalender kan vises som en uge.
  *
@@ -5812,8 +5856,9 @@ test('the full edition still calls itself verdande', async ({ page }) => {
 
 	const brand = page.getByRole('navigation', { name: /Hovedmenu|Main menu/ }).locator('.brand');
 	await expect(brand.locator('.name')).toHaveText('verdande');
-	// ᚹ wunjo, not ð.
-	await expect(brand.locator('.rune')).toHaveText('ᚹ');
+	// The circle, not ð.
+	await expect(brand.locator('.logo')).toBeVisible();
+	await expect(brand.locator('.rune')).toHaveCount(0);
 
 	await page.goto('/noter');
 	await expect(page).toHaveTitle(/· verdande$/);
@@ -5822,11 +5867,11 @@ test('the full edition still calls itself verdande', async ({ page }) => {
 	expect(manifest.name).toBe('verdande');
 	expect(manifest.description).toBe('Opgaver og projekter, delt.');
 
-	// The other half of the icon alias: this edition must still get Wunjo. Both
+	// The other half of the icon alias: this edition must still get the circle. Both
 	// sets of files are in the same binary, so a swap that fired in both editions
 	// would pass in edition.spec.js and quietly change this program's mark.
 	const icon = await (await page.request.get('/icon.svg')).text();
-	expect(icon).toContain('M26 15l17');
+	expect(icon).toContain('M32 14A18 18');
 	expect(icon).not.toContain('M44 36L27 10');
 });
 
@@ -5929,7 +5974,8 @@ test('the verdande door is unaffected by the urd one', async ({ page }) => {
 
 	const brand = page.getByRole('navigation', { name: /Hovedmenu|Main menu/ }).locator('.brand');
 	await expect(brand.locator('.name')).toHaveText('verdande');
-	await expect(brand.locator('.rune')).toHaveText('\u16B9');
+	await expect(brand.locator('.logo')).toBeVisible();
+	await expect(brand.locator('.rune')).toHaveCount(0);
 	await expect(page).toHaveTitle(/· verdande$/);
 
 	expect(trouble).toEqual([]);

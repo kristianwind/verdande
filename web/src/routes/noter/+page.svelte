@@ -725,6 +725,8 @@
 			// "![](/api/v1/attachments/01a0…" i uddraget af hver note med et foto i,
 			// hvilket er den eneste tekst i listen, ingen har skrevet.
 			.replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+			// Hegnet om en kodeblok, men ikke koden i den.
+			.replace(/^\s*(```|~~~).*$/gm, '')
 			.replace(/^#{1,6}\s+/gm, '')
 			.replace(/^\s*[-*+]\s+/gm, '')
 			.replace(/^\s*>\s?/gm, '')
@@ -740,23 +742,30 @@
 	}
 
 	/**
-	 * Hvornår, skrevet som man ville sige det.
+	 * Hvornår, uden at gentage overskriften over rækken.
 	 *
-	 * "i går" og et klokkeslæt i dag; en dato, når det er længere siden. En note
-	 * fra i formiddags og en fra i fjor skal ikke se ens ud i en liste, man skanner.
+	 * Under "I går" står klokken, under "Seneste uge" dagen og under en måned datoen.
+	 * Hvor overskriften ikke er en dag, står det hele.
 	 */
-	function when(iso) {
+	function when(iso, group) {
 		if (!iso) return '';
 		const at = new Date(iso);
 		const now = new Date();
-		const sameDay = at.toDateString() === now.toDateString();
-		if (sameDay) return at.toLocaleTimeString(tag(), { hour: '2-digit', minute: '2-digit' });
+		const clock = () => at.toLocaleTimeString(tag(), { hour: '2-digit', minute: '2-digit' });
+		if (group.key === 'i-gaar' || at.toDateString() === now.toDateString()) return clock();
+		if (group.key === 'ugen') return at.toLocaleDateString(tag(), { weekday: 'short' });
 
 		const yesterday = new Date(now);
 		yesterday.setDate(now.getDate() - 1);
 		if (at.toDateString() === yesterday.toDateString()) return t('notes.yesterday');
 
-		return at.toLocaleDateString(tag(), { day: '2-digit', month: '2-digit', year: 'numeric' });
+		return at.toLocaleDateString(tag(), {
+			day: 'numeric',
+			month: 'short',
+			...(group.key.startsWith('m-') || at.getFullYear() === now.getFullYear()
+				? {}
+				: { year: 'numeric' })
+		});
 	}
 
 	/** Hvilken dato rækken viser: den, der sorteres efter. */
@@ -1016,19 +1025,23 @@
 		<div class="head">
 			<h1>{t('notes.title')}</h1>
 			<div class="tools">
-				<!-- En select frem for tre knapper: rækkefølgen vælges sjældent, og tre
-				     knapper ville tage plads fra listen hver eneste dag for at spare et
-				     klik en gang imellem. -->
-				<select
-					class="order"
-					value={order}
-					onchange={(e) => setOrder(e.currentTarget.value)}
-					aria-label={t('notes.sortBy')}
-				>
-					{#each ORDERS as o}
-						<option value={o.key}>{t(o.label)}</option>
-					{/each}
-				</select>
+				<!-- En select frem for tre knapper: rækkefølgen vælges sjældent. Kun ikonet
+				     ses; ordene stod klippet ved siden af overskriften, og grupperne
+				     nedenunder viser selv, hvad der er sorteret efter. -->
+				<span class="order" title={t('notes.sortBy')}>
+					<svg viewBox="0 0 24 24" aria-hidden="true">
+						<path d="M8 5v14M4.5 15.5L8 19l3.5-3.5M16 19V5M12.5 8.5L16 5l3.5 3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+					</svg>
+					<select
+						value={order}
+						onchange={(e) => setOrder(e.currentTarget.value)}
+						aria-label={t('notes.sortBy')}
+					>
+						{#each ORDERS as o}
+							<option value={o.key}>{t(o.label)}</option>
+						{/each}
+					</select>
+				</span>
 				<button
 					class="archive-toggle"
 					class:on={showArchive}
@@ -1041,7 +1054,11 @@
 						<path d="M3 7h18v3H3zM5 10v9h14v-9M10 14h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
 					</svg>
 				</button>
-				<button class="new" onclick={create} aria-label={t('notes.new')}>+</button>
+				<button class="new" onclick={create} aria-label={t('notes.new')} title={t('notes.new')}>
+					<svg viewBox="0 0 24 24" aria-hidden="true">
+						<path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+					</svg>
+				</button>
 			</div>
 		</div>
 
@@ -1106,6 +1123,8 @@
 							     "Fold I dag sammen" i stedet for "I dag". `aria-expanded` siger
 							     tilstanden, som den gør på gruppehovederne i sidebjælken. -->
 							<button onclick={() => toggleGroup(group.key)} aria-expanded={!folded.has(group.key)}>
+								{group.label}
+								<!-- Mærket efter ordet, så alle overskrifter begynder samme sted. -->
 								{#if group.star}
 									<span class="mark favmark" aria-hidden="true">★</span>
 								{:else if group.people}
@@ -1116,14 +1135,7 @@
 											<path d="M16 6.2a3 3 0 0 1 0 5.6M17.5 19c0-2.2-1-3.9-2.6-4.7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
 										</svg>
 									</span>
-								{:else}
-									<!-- No arrow, to match the sidebar: the box folds on a click,
-									     the star and the people icon are the marks that mean
-									     something, and a date group has none — an empty spacer, so
-									     every label still starts at the same place. -->
-									<span class="mark" aria-hidden="true"></span>
 								{/if}
-								{group.label}
 								<span class="count">{group.notes.length}</span>
 							</button>
 						</h3>
@@ -1135,50 +1147,38 @@
 								<div class="rowline">
 									<button
 										class="row"
-										class:on={selectedId === note.id}
+										class:on={selectedId === note.id && !picked.size}
 										class:picked={picked.has(note.id)}
 										onclick={(e) => rowClick(e, note)}
 										draggable="true"
 										ondragstart={(e) => onDragStart(e, note)}
 										ondragend={() => (dragging = null)}
 									>
-										<!-- Tre linjer, som Apple Noter: titlen, så datoen og uddraget, og
-										     nederst hvor noten er lagt. Datoen står forrest på linje to og
-										     venstrestillet, ikke ude til højre. -->
-										<span class="head">
-											<strong>{note.title || t('notes.untitled')}</strong>
-										</span>
+										<!-- To linjer: titlen, og under den datoen, begyndelsen og hvor noten
+										     hører til. Det sidste kun, når det siger noget: "Noter" under
+										     hver eneste note var en linje, der stod det samme på. -->
+										<strong>{note.title || t('notes.untitled')}</strong>
 										<span class="preview">
-											<span class="when" title={stamp(note)}>{when(shownDate(note))}</span>
+											<span class="when" title={stamp(note)}>{when(shownDate(note), group)}</span>
 											<span class="snippet">{preview(note)}</span>
-										</span>
-										<!-- Linje tre: hvor noten er lagt, med den samme mappe som grupperne i
-										     menuen — projektets navn, ejerens hvis den er en andens, ellers bare
-										     "Noter", når den ikke hører til et projekt. -->
-										<span class="filed">
 											{#if note.shared_with_me && note.owner}
-												<svg class="filed-icon" viewBox="0 0 16 16" aria-hidden="true">
-													<circle cx="8" cy="6" r="2.3" fill="none" stroke="currentColor" stroke-width="1.4" />
-													<path d="M3.6 13c0-2.5 2-4 4.4-4s4.4 1.5 4.4 4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
-												</svg>
-												<span class="filed-name" title={t('notes.sharedBy', { name: note.owner.name })}>{note.owner.name}</span>
-											{:else if note.project_id}
-												<svg class="filed-icon" viewBox="0 0 16 16" aria-hidden="true">
-													<path d="M2 4.6a1 1 0 011-1h3.1l1.4 1.5H13a1 1 0 011 1v6.3a1 1 0 01-1 1H3a1 1 0 01-1-1z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
-												</svg>
-												<span class="filed-name">{projectName(note.project_id)}</span>
-											{:else}
-												<svg class="filed-icon" viewBox="0 0 16 16" aria-hidden="true">
-													<path d="M2 4.6a1 1 0 011-1h3.1l1.4 1.5H13a1 1 0 011 1v6.3a1 1 0 01-1 1H3a1 1 0 01-1-1z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
-												</svg>
-												<span class="filed-name">{t('notes.title')}</span>
+												<span class="filed" title={t('notes.sharedBy', { name: note.owner.name })}>
+													<svg viewBox="0 0 16 16" aria-hidden="true">
+														<circle cx="8" cy="6" r="2.3" fill="none" stroke="currentColor" stroke-width="1.4" />
+														<path d="M3.6 13c0-2.5 2-4 4.4-4s4.4 1.5 4.4 4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+													</svg>
+													<span class="filed-name">{note.owner.name}</span>
+												</span>
+											{:else if note.project_id && projectName(note.project_id)}
+												<span class="filed" title={projectName(note.project_id)}>
+													<span class="dot" style:--dot={projectColour(note.project_id)}></span>
+													<span class="filed-name">{projectName(note.project_id)}</span>
+												</span>
 											{/if}
 										</span>
 									</button>
-									<!-- De to knapper står oven på hinanden i en smal søjle.
-									     Ved siden af hinanden tog de toogfyrre pixels af en liste,
-									     der er tre hundrede bred — og de bruges sjældent, mens
-									     titlen og uddraget læses hele tiden. -->
+									<!-- De to knapper ligger oven på rækkens ende, når den er under musen,
+									     og tager ellers ingen plads fra teksten. -->
 									<!-- Ingen knapper på en note, en anden ejer: at arkivere eller
 									     stjernemarkere ændrer selve noten, og den er ikke min at lægge
 									     væk eller pinne. Rækken læses og åbnes; resten er ejerens. -->
@@ -1200,6 +1200,7 @@
 									<button
 										class="star"
 										class:on={note.pinned}
+										class:told={group.star}
 										onclick={() => favourite(note)}
 										aria-pressed={note.pinned}
 										aria-label={note.pinned ? t('notes.unfavourite') : t('notes.favourite')}
@@ -1485,7 +1486,7 @@
 		   notelisten, så kortet ikke ligger klods op ad menuen. */
 		padding: var(--s3) var(--s4) var(--s3) calc(var(--s4) + 3px);
 		display: grid;
-		grid-template-columns: minmax(220px, 300px) 1fr;
+		grid-template-columns: minmax(240px, 320px) 1fr;
 		gap: var(--s4);
 		height: 100%;
 		min-height: 0;
@@ -1510,25 +1511,16 @@
 
 	.head {
 		display: flex;
-		align-items: baseline;
+		align-items: center;
 		justify-content: space-between;
 		gap: var(--s2);
+		padding-left: var(--s2);
 	}
 
 	.tools {
 		display: flex;
 		align-items: center;
-		gap: var(--s1);
-		min-width: 0;
-	}
-
-	.order {
-		font-size: var(--text-xs);
-		color: var(--ink-muted);
-		border: 0;
-		background: none;
-		padding: 2px var(--s1);
-		max-width: 13ch;
+		gap: 2px;
 	}
 
 	h1 {
@@ -1536,14 +1528,47 @@
 		line-height: 1.2;
 	}
 
+	/* De tre værktøjer er ens: samme mål, samme ro. */
+	.order,
+	.archive-toggle,
 	.new {
-		font-size: var(--text-lg);
-		color: var(--ink-faint);
-		padding: 0 var(--s2);
+		position: relative;
+		display: grid;
+		place-items: center;
+		width: 28px;
+		height: 28px;
+		color: var(--ink-muted);
+		border-radius: var(--radius-sm);
 	}
 
+	.tools svg {
+		width: 17px;
+		height: 17px;
+	}
+
+	.order:hover,
+	.archive-toggle:hover,
 	.new:hover {
 		color: var(--ink);
+		background: var(--surface-sunken);
+	}
+
+	.order:focus-within {
+		outline: 2px solid var(--accent);
+	}
+
+	.order select {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		opacity: 0;
+		cursor: pointer;
+	}
+
+	.archive-toggle.on {
+		color: var(--accent);
+		background: var(--accent-sunken);
 	}
 
 	/* Tegnet af os, ikke af browseren.
@@ -1559,9 +1584,9 @@
 		display: flex;
 		align-items: center;
 		gap: var(--s2);
-		padding: var(--s2) var(--s3);
-		background: var(--surface);
-		border: 1px solid var(--line);
+		padding: 6px var(--s2);
+		background: var(--surface-sunken);
+		border: 1px solid transparent;
 		border-radius: var(--radius);
 		color: var(--ink-faint);
 		transition: border-color var(--fast) var(--ease);
@@ -1651,55 +1676,6 @@
 		box-shadow: inset 3px 0 0 var(--accent);
 	}
 
-	/* Vises som stjernen: usynlig, indtil rækken er under musen, så listen er
-	   rolig at skanne. */
-	.archive-one {
-		flex: none;
-		width: 22px;
-		height: 22px;
-		color: var(--ink-faint);
-		border-radius: var(--radius-sm);
-		opacity: 0;
-		transition: opacity var(--fast) var(--ease);
-	}
-
-	.archive-one svg {
-		width: 14px;
-		height: 14px;
-	}
-
-	.rowline:hover .archive-one,
-	.archive-one:focus-visible {
-		opacity: 1;
-	}
-
-	.archive-one:hover {
-		color: var(--ink);
-		background: var(--surface);
-	}
-
-	.archive-toggle {
-		width: 24px;
-		height: 24px;
-		color: var(--ink-faint);
-		border-radius: var(--radius-sm);
-	}
-
-	.archive-toggle svg {
-		width: 15px;
-		height: 15px;
-	}
-
-	.archive-toggle:hover {
-		color: var(--ink);
-		background: var(--surface);
-	}
-
-	.archive-toggle.on {
-		color: var(--accent);
-		background: var(--accent-sunken);
-	}
-
 	.found {
 		font-size: var(--text-xs);
 		color: var(--ink-faint);
@@ -1739,48 +1715,77 @@
 	 *
 	 * `contain-intrinsic-size` er gættet på, hvor høj en uset række er. Uden det
 	 * ville rullebjælken tro, at listen er tom, og hoppe, mens man ruller. Tallet er
-	 * målt på en rigtig række: titel plus én linje uddrag. */
+	 * målt på en rigtig række: titel plus én linje under den. */
 	li {
 		content-visibility: auto;
-		contain-intrinsic-size: auto 74px;
+		contain-intrinsic-size: auto 57px;
 	}
 
-	/* A faint hairline between notes, as Apple Notes has — the group boxes give the
-	   coarse structure, this separates one note from the next inside a group. */
 	.rowline {
+		position: relative;
 		display: flex;
 		align-items: center;
-		gap: var(--s1);
-		border-bottom: 1px solid var(--line);
 	}
 
-	li:last-child .rowline {
-		border-bottom: none;
+	/* En hårfin streg fra teksten og ud, og ingen ved den valgte række: dér er fladen
+	   selv grænsen. */
+	li + li .rowline::before {
+		content: '';
+		position: absolute;
+		top: 0;
+		left: var(--s2);
+		right: var(--s2);
+		border-top: 1px solid var(--line);
 	}
 
-	/* De sjældne handlinger i en søjle, ikke en række. To knapper ved siden af
-	   hinanden er toogfyrre pixels taget fra en liste på tre hundrede — og de er
-	   det, man rører en gang imellem, mens titlen er det, man læser hele tiden. */
+	li:has(.row.on, .row.picked) .rowline::before,
+	li:has(.row.on, .row.picked) + li .rowline::before {
+		border-color: transparent;
+	}
+
 	.rowactions {
+		position: absolute;
+		top: 6px;
+		right: 6px;
 		display: flex;
-		flex-direction: column;
-		gap: 1px;
-		flex: none;
+		gap: 2px;
 	}
 
-	.star {
-		flex: none;
-		width: 22px;
-		height: 22px;
-		color: var(--ink-faint);
-		opacity: 0;
+	.star,
+	.archive-one {
+		display: grid;
+		place-items: center;
+		width: 24px;
+		height: 24px;
+		color: var(--ink-muted);
+		background: var(--surface-raised);
+		border-radius: var(--radius-sm);
 		font-size: var(--text-sm);
+		opacity: 0;
+		transition: opacity var(--fast) var(--ease);
+	}
+
+	.archive-one svg {
+		width: 15px;
+		height: 15px;
 	}
 
 	.rowline:hover .star,
-	.star.on,
-	.star:focus-visible {
+	.rowline:hover .archive-one,
+	.star.on:not(.told),
+	.star:focus-visible,
+	.archive-one:focus-visible {
 		opacity: 1;
+	}
+
+	/* Stjernen, der bare står der, er et mærke og ikke en knap med en flade. */
+	.rowline:not(:hover) .star.on {
+		background: none;
+	}
+
+	.star:hover,
+	.archive-one:hover {
+		color: var(--ink);
 	}
 
 	.star.on {
@@ -1794,101 +1799,69 @@
 	 *
 	 * Baggrunden er ikke gennemsigtig. En klæbende overskrift uden en er en
 	 * overskrift med rækkerne kørende igennem sig. */
-	/* One design with the sidebar headings: a rounded box, the same corner as an
-	   active menu item, filled just enough to separate one group of notes from the
-	   next. The hard rule underneath is gone — the box is the separation now. */
 	h3.group {
 		position: sticky;
 		top: 0;
 		z-index: 1;
-		margin: 0 0 var(--s1);
-		/* --ground everywhere but Kul, where the ground is the darkest thing on screen
-		   and a day separator on it reads as a dark bar. There it takes the menu's own
-		   resting colour instead, via --note-group-bg. */
-		background: var(--note-group-bg, var(--ground));
-		border-radius: var(--radius);
+		margin: 0;
+		background: var(--surface-raised);
 	}
 
-	/* Bold and plainly cased, in the reading ink — the faint uppercase label read as
-	   a different app's heading beside the sidebar's. Menu size, so the two tiers of
-	   heading in front of the eye at once are the same size. */
+	h3.group:not(:first-child) {
+		margin-top: var(--s3);
+	}
+
+	/* Mindre og svagere end titlerne under den. Den deler listen op; det er noterne,
+	   der skal læses. */
 	h3.group button {
 		display: flex;
 		align-items: center;
-		gap: var(--s2);
+		gap: var(--s1);
 		width: 100%;
-		padding: var(--s2) var(--s2);
-		font-size: var(--menu-size);
+		padding: var(--s1) var(--s2);
+		font-size: var(--text-xs);
 		font-weight: 600;
-		letter-spacing: normal;
-		text-transform: none;
-		color: var(--ink);
-		border-radius: var(--radius);
+		color: var(--ink-muted);
+		border-radius: var(--radius-sm);
 	}
 
 	h3.group button:hover {
-		background: var(--surface-sunken);
+		color: var(--ink);
 	}
 
-	/* The mark, or an empty box the same width where a date group has none, so every
-	   label starts at the same place. The star and the people icon fill it; the
-	   arrow that used to is gone — the box folds on a click. */
 	h3.group .mark {
 		flex: none;
-		width: 0.75em;
-		font-size: 0.85em;
+		display: grid;
+		place-items: center;
 		line-height: 1;
-		color: var(--ink-faint);
+	}
+
+	h3.group .mark svg {
+		width: 14px;
+		height: 14px;
 	}
 
 	/* Sit eget navn og ikke `.star`. Rækkens favoritknap hedder også det og er
 	   gennemsigtig, indtil man peger på rækken — så overskriftens stjerne arvede
-	   den gennemsigtighed og stod der aldrig. To ting, der ligner hinanden, er
-	   ikke det samme, og et delt klassenavn er en påstand om, at de er. */
+	   den gennemsigtighed og stod der aldrig. */
 	h3.group .favmark {
 		color: var(--accent);
-		font-size: 1em;
 	}
 
 	h3.group .count {
 		margin-left: auto;
-		font-weight: 500;
-		letter-spacing: 0;
-		color: var(--ink-muted);
+		font-weight: 400;
+		font-variant-numeric: tabular-nums;
 	}
 
-	/* Stregen mellem rækkerne er væk.
-	 *
-	 * Grupperne giver strukturen nu, og en streg pr. note er tolv hundrede streger.
-	 * Luften kommer af, at rækken siger to ting i stedet for tre — ikke af at listen
-	 * bliver længere. */
 	.row {
 		display: block;
 		flex: 1;
 		min-width: 0;
 		text-align: left;
-		/* Plads til højre for de to knapper, der ligger oven på rækken. Uden den
-		   løber uddraget ind under stjernen — usynligt, indtil man peger på rækken
-		   og knappen dukker op oven i ordene. */
-		padding: var(--s2) 26px calc(var(--s2) + 2px) var(--s2);
+		padding: var(--s2);
 		border-radius: var(--radius);
 		color: var(--ink-muted);
-	}
-
-	/* Titel, dato og projekt på én linje. Projektet ude til højre, hvor øjet kan
-	   løbe ned ad søjlen uden at læse resten. */
-	.head {
-		display: flex;
-		align-items: baseline;
-		gap: var(--s2);
-		min-width: 0;
-	}
-
-	.head strong {
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
 	}
 
 	/* Pointer only. On a touch screen a :hover on the tap target costs a tap — iOS
@@ -1897,55 +1870,67 @@
 	   there is no hover to reveal them. */
 	@media (hover: hover) {
 		.row:hover {
-			background: var(--surface);
+			background: color-mix(in srgb, var(--ink) 4%, transparent);
 		}
 	}
 
+	/* No pointer to reveal them with, so they stand beside the text instead of over it. */
 	@media (hover: none) {
+		.rowactions {
+			position: static;
+			flex: none;
+		}
+
 		.star,
-		.archive-one {
+		.archive-one,
+		.star.on {
 			opacity: 1;
+			background: none;
+			color: var(--ink-faint);
+		}
+
+		.star.on {
+			color: var(--accent);
 		}
 	}
 
-	.row.on {
-		background: var(--note-on-bg, var(--surface-raised));
-		color: var(--note-on-ink, var(--ink));
+	/* The accent on the accent cannot be seen. */
+	.rowline:not(:hover) .row.on + .rowactions button {
+		color: var(--note-on-ink, var(--accent-ink));
 	}
 
-	/* On a themed selection colour (Kul's gold), the row's own quieter tiers go dark
-	   too, or the date and the filed line vanish into it. Other themes have no
-	   --note-on-ink, so these fall back to their normal muted inks. */
-	.row.on .when,
-	.row.on .filed {
-		color: var(--note-on-ink, var(--ink-muted));
+	/* The open note, filled as a selected row is on the Mac. A grey tone was too close to
+	   the one under the pointer to answer "which one am I in" at a glance. Not while notes are being picked: then
+	   only what Delete would take is marked. */
+	.row.on,
+	.row.on:hover {
+		background: var(--note-on-bg, var(--accent));
 	}
 
-	.row.on .filed-icon {
-		color: var(--note-on-ink, var(--ink-faint));
+	.row.on strong,
+	.row.on .preview {
+		color: var(--note-on-ink, var(--accent-ink));
 	}
 
-	/* Samme størrelse som en opgavetitel. En note og en opgave er to ting af samme
-	   slags — noget, der står på en liste og skal læses på et blik — og at give dem
-	   hver sin størrelse får den ene til at se mindre vigtig ud end den anden. */
+	.row.on .filed .dot {
+		background: currentColor;
+	}
+
 	.row strong {
 		display: block;
-		font-size: var(--text-sm);
+		font-size: var(--text-base);
 		font-weight: 600;
-		line-height: 1.45;
+		line-height: 1.35;
+		color: var(--ink);
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
 
-	/* Dato og begyndelse på samme linje, som Apple Noter gør det. To linjer pr.
-	   note frem for tre, og datoen først, fordi det er den, man skanner efter. */
-
 	/* Datoen forrest på linje to og venstrestillet, som Apple Noter — ikke skubbet
 	   ud til højre. Tabular-tal, så en søjle af datoer står på lige linjer. */
 	.when {
 		flex: none;
-		color: var(--ink-muted);
 		font-variant-numeric: tabular-nums;
 	}
 
@@ -1955,47 +1940,49 @@
 	.preview {
 		display: flex;
 		align-items: baseline;
-		gap: 0.45em;
+		gap: 0.5em;
 		min-width: 0;
+		margin-top: 1px;
+		font-size: var(--text-sm);
+		line-height: 1.4;
 	}
 
 	.snippet {
+		flex: 1;
 		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
 
-	/* Projektets egen farve, den samme som prikken i sidebjælken.
-	 *
-	 * Mærkaten sagde det samme som alle de andre i en grå, der var lysere end
-	 * uddraget — og projektet er dét, man skanner efter, når man leder i tolv
-	 * hundrede noter. En prik i projektets farve og en tekst, der ikke er lysere end
-	 * det, den står ved siden af: Hjem kan kendes fra Claude uden at ordet læses.
-	 *
-	 * Prikken bærer farven, ikke teksten. Fem projekters farver som skriftfarve på
-	 * en lys flade er fem forskellige grader af læsbarhed, og den lyseste af dem er
-	 * ikke læsbar. */
-	/* Linje tre: hvor noten er lagt. En mappe som grupperne i menuen og et navn,
-	   venstrestillet under uddraget — ikke en mærkat skubbet ud til højre. */
+	/* Projektet yderst, med den samme farvede prik som i menuen. Prikken bærer farven og
+	   ikke teksten: fem farver som skrift er fem grader af læsbarhed. */
 	.filed {
 		display: flex;
 		align-items: center;
-		gap: 0.4em;
-		min-width: 0;
-		margin-top: 1px;
+		gap: 0.35em;
+		flex: none;
+		max-width: 42%;
 		font-size: var(--text-xs);
-		color: var(--ink-muted);
 	}
 
-	.filed-icon {
-		width: 13px;
-		height: 13px;
+	.filed .dot {
 		flex: none;
-		color: var(--ink-faint);
+		background: var(--dot);
+		width: 7px;
+		height: 7px;
+		border-radius: var(--radius-full);
+	}
+
+	.filed svg {
+		flex: none;
+		width: 13px;
+		height: 1em;
 	}
 
 	.filed-name {
+		/* Its baseline and not the icon's bottom edge is what lines up with the text. */
+		align-self: baseline;
 		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
