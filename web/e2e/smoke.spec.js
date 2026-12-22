@@ -608,9 +608,11 @@ test('et projekt kan omdøbes, slettes og hentes tilbage', async ({ page }) => {
 	// And it is reachable again, which is the half that did not exist.
 	await page.goto('/indstillinger/data');
 	const trash = page.locator('section.panel').filter({ hasText: 'Papirkurv' });
-	await expect(trash.getByText('Sommerferie')).toBeVisible();
+	// By name: other tests throw projects away too.
+	const thrown = trash.getByRole('listitem').filter({ hasText: 'Sommerferie' });
+	await expect(thrown).toBeVisible();
 
-	await trash.getByRole('button', { name: 'Hent tilbage' }).click();
+	await thrown.getByRole('button', { name: 'Hent tilbage' }).click();
 	await expect(sidebar.getByRole('link', { name: 'Sommerferie' })).toBeVisible();
 
 	expect(trouble).toEqual([]);

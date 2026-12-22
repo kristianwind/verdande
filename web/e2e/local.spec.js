@@ -199,6 +199,10 @@ const copied = (page, store, id) =>
 				([store, id]) =>
 					new Promise((resolve) => {
 						const req = indexedDB.open('verdande');
+						// Asked before the app has made it. Looking must not make an empty
+						// one in its place, which the app would then take for its own.
+						req.onupgradeneeded = () => req.transaction.abort();
+						req.onerror = () => resolve(false);
 						req.onsuccess = () => {
 							const tx = req.result.transaction([store, 'about']);
 							const row = tx.objectStore(store).get(id);

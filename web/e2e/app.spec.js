@@ -234,6 +234,9 @@ test('appen kan åbnes og læses uden net, og log ud tømmer den', async ({ page
 			(id) =>
 				new Promise((resolve) => {
 					const req = indexedDB.open('verdande');
+					// Looking must not make an empty one before the app has made its own.
+					req.onupgradeneeded = () => req.transaction.abort();
+					req.onerror = () => resolve(false);
 					req.onsuccess = () => {
 						const tx = req.result.transaction(['notes', 'about']);
 						const row = tx.objectStore('notes').get(id);
