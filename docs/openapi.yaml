@@ -4097,6 +4097,40 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Version" }
 
+  /api/v1/sync:
+    get:
+      tags: [integrations]
+      summary: What has changed since last time, for keeping a copy.
+      description: |
+        For a client that keeps its own copy of everything the account can see and
+        has to answer from it with no network. The first call leaves out `since` and
+        gets all of it; after that the cursor from the last answer gets what has
+        changed, including what is gone.
+
+        Answers come in parts. While `more` is true, ask again at once with the new
+        cursor. A cursor belongs to one account and is not for taking apart.
+
+        `reset: true` means the copy cannot be brought up to date a piece at a time:
+        the person has been let into a project whose tasks are older than the
+        cursor, or the server has been restored from a backup. Start again without
+        `since`, and throw away whatever does not come back.
+      parameters:
+        - name: since
+          in: query
+          description: The `cursor` from the last answer. Left out for a first copy.
+          schema: { type: string }
+        - name: lists
+          in: query
+          description: The `lists_hash` from the last answer. `lists` comes back only if it has changed.
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SyncAnswer" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
   /api/v1/ws:
     get:
       tags: [integrations]
@@ -5664,6 +5698,86 @@ components:
         base_url: { type: string }
         model: { type: string }
         has_key: { type: boolean, readOnly: true }
+
+    SyncAnswer:
+      type: object
+      required: [more, tasks, notes, gone]
+      properties:
+        reset:
+          type: boolean
+          description: Start again without `since`. Nothing else in the answer means anything.
+        cursor: { type: string, description: What to send as `since` next time. }
+        more: { type: boolean, description: There is another part to fetch now. }
+        tasks:
+          type: array
+          description: New and changed tasks, finished ones included, with what the open task shows.
+          items:
+            allOf:
+              - $ref: "#/components/schemas/Task"
+              - type: object
+                properties:
+                  comments:
+                    type: array
+                    items: { $ref: "#/components/schemas/Comment" }
+                  attachments:
+                    type: array
+                    items: { $ref: "#/components/schemas/Attachment" }
+                  reminders:
+                    type: array
+                    items: { $ref: "#/components/schemas/Reminder" }
+        notes:
+          type: array
+          description: New and changed notes, whole, archived ones included.
+          items: { $ref: "#/components/schemas/Note" }
+        gone:
+          type: object
+          description: Ids that were deleted, or that this account can no longer see.
+          properties:
+            tasks:
+              type: array
+              items: { type: string }
+            notes:
+              type: array
+              items: { type: string }
+        lists:
+          type: object
+          description: |
+            Everything there is a handful of. Sent whole with the last part, and only
+            when it differs from the `lists` asked with.
+          properties:
+            me: { $ref: "#/components/schemas/User" }
+            projects:
+              type: array
+              description: Archived ones included.
+              items: { $ref: "#/components/schemas/Project" }
+            groups:
+              type: array
+              items: { $ref: "#/components/schemas/ProjectGroup" }
+            group_files:
+              type: object
+              description: The documents on each group, by group id.
+              additionalProperties:
+                type: array
+                items: { $ref: "#/components/schemas/Attachment" }
+            sections:
+              type: array
+              items: { $ref: "#/components/schemas/Section" }
+            labels:
+              type: array
+              items: { $ref: "#/components/schemas/Label" }
+            filters:
+              type: array
+              items: { $ref: "#/components/schemas/Filter" }
+            people:
+              type: array
+              items: { $ref: "#/components/schemas/Person" }
+            members:
+              type: object
+              description: Who is in each project, by project id.
+              additionalProperties:
+                type: array
+                items: { $ref: "#/components/schemas/Member" }
+        lists_hash: { type: string, description: What to send as `lists` next time. }
 
     Version:
       type: object

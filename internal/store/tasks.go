@@ -63,6 +63,8 @@ func (t *Task) Completed() bool { return t.CompletedAt != nil }
 // TaskFilter is the one query shape behind every list of tasks: a project view,
 // Today, Upcoming, a label, an assignee. Zero values mean "do not filter on this".
 type TaskFilter struct {
+	// IDs picks out these tasks and no others.
+	IDs        []string
 	ProjectIDs []string
 	SectionID  string
 	ParentID   string
@@ -128,6 +130,12 @@ func (db *DB) ListTasks(ctx context.Context, userID string, f TaskFilter) ([]Tas
 		where = append(where, `t.completed_at IS NULL`)
 	}
 
+	if len(f.IDs) > 0 {
+		where = append(where, `t.id IN (`+placeholders(len(f.IDs))+`)`)
+		for _, id := range f.IDs {
+			args = append(args, id)
+		}
+	}
 	if len(f.ProjectIDs) > 0 {
 		where = append(where, `t.project_id IN (`+placeholders(len(f.ProjectIDs))+`)`)
 		for _, id := range f.ProjectIDs {

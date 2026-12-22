@@ -523,6 +523,10 @@ func New(cfg *config.Config, db *store.DB, log *slog.Logger, web fs.FS) *Server 
 
 			r.Get("/version", s.handleVersion)
 
+			// What has changed since a device last asked, for the copy it reads from
+			// without a network. In both editions; the notes one is sent no tasks.
+			r.Get("/sync", s.handleSync)
+
 			// Mailboxes read over IMAP — iCloud, Fastmail, any ordinary host. Each
 			// belongs to the person who connected it, so there is no admin gate
 			// here and no shared registration: the credential is theirs.

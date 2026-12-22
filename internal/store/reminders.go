@@ -52,9 +52,13 @@ func (db *DB) CreateReminder(ctx context.Context, taskID, userID string, at *tim
 }
 
 func (db *DB) ListReminders(ctx context.Context, taskID string) ([]Reminder, error) {
+	return db.remindersWhere(ctx, `task_id = ?`, taskID)
+}
+
+func (db *DB) remindersWhere(ctx context.Context, where string, args ...any) ([]Reminder, error) {
 	rows, err := db.QueryContext(ctx,
 		`SELECT id, task_id, user_id, remind_at, offset_min, sent_at
-		 FROM reminders WHERE task_id = ? ORDER BY created_at`, taskID)
+		 FROM reminders WHERE `+where+` ORDER BY created_at`, args...)
 	if err != nil {
 		return nil, err
 	}

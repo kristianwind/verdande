@@ -156,11 +156,7 @@ func (s *Server) handleListReminders(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]reminderJSON, 0, len(reminders))
 	for _, rem := range reminders {
-		j := reminderJSON{ID: rem.ID, TaskID: rem.TaskID, OffsetMin: rem.OffsetMin, Sent: rem.SentAt != nil}
-		if !rem.RemindAt.IsZero() {
-			j.RemindAt = rem.RemindAt.Format(time.RFC3339)
-		}
-		out = append(out, j)
+		out = append(out, toReminderJSON(rem))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"reminders": out})
 }
