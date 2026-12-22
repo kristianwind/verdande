@@ -8,6 +8,7 @@
 	 */
 	import { page } from '$app/stores';
 	import { api } from '$lib/api.js';
+	import { connectivity } from '$lib/connectivity.svelte.js';
 	import { app } from '$lib/stores.svelte.js';
 	import TaskRow from '$lib/components/TaskRow.svelte';
 	import { t } from '$lib/i18n.svelte.js';
@@ -16,6 +17,7 @@
 	let name = $derived(decodeURIComponent($page.params.navn ?? ''));
 
 	$effect(() => {
+		connectivity.restored; // Loaded again when the server is back.
 		const label = name;
 		if (!label) return;
 		loaded = false;

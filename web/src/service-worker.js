@@ -2,29 +2,27 @@
 /* global self, caches, fetch, Response */
 
 /**
- * verdande's service worker: Web Push, and a cache that holds through a short
- * network drop.
+ * verdande's service worker: Web Push, and the app itself kept on the device.
  *
- * It used to do Push and nothing else, with a note that a cache serving yesterday's
- * data was worse than an honest "cannot connect". The cache here does not do that.
- * It is network-FIRST for everything that can go stale — a reader online always gets
- * the live answer, and the cache is only reached for when the network is not — so it
- * is not a copy of the app you work in offline, it is the app surviving a tunnel, a
- * lift, a base-station handover. The five themes' worth of live task list stays live;
- * it just no longer goes blank the moment the signal does.
+ * It keeps the program and not the data. The shell is here so the app opens with no
+ * network; what it then shows comes from the copy in IndexedDB (see lib/local), which
+ * the app reads itself — the iOS app has no service worker, and it has to work there
+ * too. An earlier version kept the API's answers here instead, and so could show only
+ * the lists somebody had happened to open.
  *
- * Writes are never touched here — they go straight to the network, and api.js already
- * retries them across a short drop. Caching a write would mean a queue and conflicts,
- * which is a different and much larger feature.
+ * The exception is files: a picture seen once is kept and shown again without a
+ * network, because an <img> asks for itself and never comes past the app.
+ *
+ * Writes are never touched here — they go straight to the network, and api.js
+ * retries them across a short drop.
  */
 import { build, files, version } from '$service-worker';
 
 // Versioned, so a deploy's worth of new hashed assets lands in a fresh cache and the
 // old one is dropped on activate — the app can never be served half of two builds.
 const SHELL = `verdande-shell-${version}`;
-// Not versioned: the data does not belong to a build, and clearing it every deploy
-// would throw away the very copy that lets a reload survive a drop. Cleared on sign-out.
-const API = 'verdande-api';
+// Not versioned: the files do not belong to a build. Cleared on sign-out.
+const FILES = 'verdande-files';
 
 // The shell: every hashed build asset, the static files, and the SPA fallback so a
 // navigation can be answered from the cache when the network cannot answer it.
@@ -47,8 +45,8 @@ self.addEventListener('activate', (event) => {
 	event.waitUntil(
 		(async () => {
 			for (const key of await caches.keys()) {
-				// Drop old shell versions; keep this shell and the data cache.
-				if (key !== SHELL && key !== API) await caches.delete(key);
+				// Drop old shell versions, and the cache of answers there used to be.
+				if (key !== SHELL && key !== FILES) await caches.delete(key);
 			}
 			await self.clients.claim();
 		})()
@@ -73,10 +71,8 @@ self.addEventListener('fetch', (event) => {
 		return;
 	}
 
-	// The data: network-first so an online reader always sees the live list, with the
-	// last good copy kept for when the network is gone.
-	if (url.pathname.startsWith('/api/v1/')) {
-		event.respondWith(networkFirst(request, API));
+	if (url.pathname.startsWith('/api/v1/attachments/')) {
+		event.respondWith(networkFirst(request, FILES));
 		return;
 	}
 
@@ -123,11 +119,11 @@ async function navigate(request) {
 	}
 }
 
-// Sign-out asks for the data cache to be emptied: the next person on this browser must
-// not find the last one's tasks sitting in it.
+// Sign-out asks for the files to be let go: the next person on this browser must not
+// find the last one's pictures sitting in it.
 self.addEventListener('message', (event) => {
-	if (event.data?.type === 'clear-api-cache') {
-		event.waitUntil(caches.delete(API));
+	if (event.data?.type === 'clear-files') {
+		event.waitUntil(caches.delete(FILES));
 	}
 });
 

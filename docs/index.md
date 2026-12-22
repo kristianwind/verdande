@@ -66,9 +66,10 @@ forward mail to, and an MCP endpoint so Claude can work your task list directly.
   rather than private formats.
 - **Six themes**, three dark and three light — including *Charcoal*, a warm
   near-black after Apple Notes — and a size and typeface chosen apart from them.
-- **Holds through a short network drop.** A save rides out a few seconds of no
-  signal and goes through when it comes back; a reload opens from what it last saw
-  rather than the browser's offline page. It installs as a PWA.
+- **Readable with no network.** Each device keeps its own copy of your tasks and
+  notes, so every list, note and search works on a plane, and the app says when the
+  copy is from. Changing things needs the server, though a save rides out a few
+  seconds of no signal. The copy is deleted when you sign out. It installs as a PWA.
 
 ## What it looks like
 

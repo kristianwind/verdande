@@ -12,10 +12,11 @@
 	 * without it.
 	 */
 	import { api, humanMessage } from '$lib/api.js';
+	import { connectivity } from '$lib/connectivity.svelte.js';
 	import { app } from '$lib/stores.svelte.js';
 	import { page } from '$app/stores';
-	import { onMount, untrack } from 'svelte';
-	import { afterNavigate, goto } from '$app/navigation';
+	import { onMount, tick, untrack } from 'svelte';
+	import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
 	import { t, tag } from '$lib/i18n.svelte.js';
 	import { NOTE, startDrag } from '$lib/dnd.js';
 	import { colorVar } from '$lib/colors.js';
@@ -479,9 +480,63 @@
 	let draft = $state('');
 	let timer;
 
+	/** Skrevet og ikke gemt endnu. */
+	let unsaved = $state(false);
+	/**
+	 * Den åbne note kom fra kopien på enheden.
+	 *
+	 * Så kan den være ændret siden, et andet sted, og den kan ikke skrives i, før den
+	 * er hentet igen: en gemning sender hele noten, og den ville lægge gårsdagens
+	 * tekst oven på den nye.
+	 */
+	let fromCopy = $state(false);
+
+	/** Uden net kan en note læses. Det, der allerede er skrevet i den, bliver stående
+	 *  og gemmes, når serveren er tilbage. */
+	let readonly = $derived(fromCopy || (connectivity.out && !unsaved));
+
 	$effect(() => {
 		showArchive;
+		connectivity.restored; // Hentet igen, når serveren er tilbage.
 		load(query);
+	});
+
+	$effect(() => {
+		if (connectivity.restored) untrack(catchUp);
+	});
+
+	/** Serveren er tilbage: gem det, der venter, eller hent den note, der er åben. */
+	async function catchUp() {
+		if (unsaved) return save();
+		const id = selectedId;
+		if (!id || !fromCopy) return;
+		try {
+			const full = await api.note(id);
+			if (selectedId !== id || connectivity.status !== 'online') return;
+			// Editoren læser sin tekst ind, når noten skifter. Er den ændret, tages den
+			// gamle ned først.
+			if (full.body !== selected?.body) {
+				selected = null;
+				await tick();
+			}
+			selected = full;
+			draft = full.body ?? '';
+			fromCopy = false;
+		} catch (e) {
+			// Slettet eller ikke delt længere. Listen er hentet og siger resten.
+			if (e?.status === 404 && selectedId === id) open(null);
+		}
+	}
+
+	/** Må noten forlades? Spurgt, når det sidste i den ikke kan gemmes herfra. */
+	const mayLeave = () =>
+		!unsaved || connectivity.status === 'online' || confirm(t('net.unsavedNote'));
+
+	beforeNavigate((nav) => {
+		if (nav.type === 'leave') {
+			// Browserens egen advarsel: siden lukkes, og her kan der ikke spørges.
+			if (unsaved && connectivity.status !== 'online') nav.cancel();
+		} else if (!mayLeave()) nav.cancel();
 	});
 
 	/**
@@ -600,7 +655,10 @@
 	 * skrevet der forsvandt sporløst.
 	 */
 	async function open(note, { whole = false } = {}) {
+		if (!mayLeave()) return;
 		clearTimeout(timer);
+		unsaved = false;
+		fromCopy = false;
 		if (!note) {
 			selectedId = null;
 			selected = null;
@@ -627,6 +685,7 @@
 			// Kun hvis den stadig er den, der er valgt: skifter man note, mens
 			// hentningen er undervejs, må den forrige ikke lande oven i den nye.
 			if (selectedId !== note.id) return;
+			fromCopy = connectivity.status === 'lost';
 			selected = full;
 			draft = full.body ?? '';
 		} catch (e) {
@@ -747,17 +806,22 @@
 	 * delay is long enough that a sentence is one save and not twenty.
 	 */
 	function typed() {
+		unsaved = true;
 		clearTimeout(timer);
 		timer = setTimeout(save, 700);
 	}
 
 	async function save() {
 		if (!selected) return;
+		// Feltet gemmer også, når det forlades. Er der intet nyt i det, er der intet at
+		// sige til, at det ikke kunne lade sig gøre.
+		if (!unsaved && connectivity.status !== 'online') return;
 		const id = selected.id;
 		const body = draft;
 		saving = true;
 		try {
 			const saved = await api.updateNote(id, { body });
+			if (selectedId === id && draft === body) unsaved = false;
 			// Svaret er hele noten. Rækken viser `preview`, så den skal med — ellers
 			// står linjen tom, indtil siden hentes igen.
 			const forList = { ...saved, preview: saved.body ?? '' };
@@ -1169,6 +1233,7 @@
 				note={selected}
 				notes={notes}
 				people={mentionable}
+				{readonly}
 				onopennote={(title) => openLink({ kind: 'note', target_id: title })}
 				onchange={(body) => {
 					draft = body;

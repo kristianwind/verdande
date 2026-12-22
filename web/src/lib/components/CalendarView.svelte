@@ -12,6 +12,7 @@
 	 * that is a second place for it to be almost right.
 	 */
 	import { app } from '$lib/stores.svelte.js';
+	import { connectivity } from '$lib/connectivity.svelte.js';
 	import { TASK, startDrag, carries, dragged, accept } from '$lib/dnd.js';
 	import { t, tag } from '$lib/i18n.svelte.js';
 
@@ -156,6 +157,7 @@
 	// month before it and a few of the one after, and a caller loading only the
 	// month itself would leave those corners empty.
 	$effect(() => {
+		connectivity.restored; // Loaded again when the server is back.
 		onrange?.({ from: iso(grid[0]), to: iso(grid[grid.length - 1]) });
 	});
 

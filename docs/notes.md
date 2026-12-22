@@ -206,6 +206,11 @@ title beside a sealed body would leave the beginning of every note in the open.
 list of what a note links to, so a stolen file shows which projects and tasks a
 note points at, though not what it says.
 
+**On your own devices** a signed-in browser or phone keeps a copy it can show with
+no network, and that copy is not sealed: a key lying beside it would protect
+nothing. It is deleted when you sign out. A device that is lost while signed in is
+covered by its own lock and disk encryption, not by this.
+
 Sealing the notes cost the search its index — a full-text index over a note's body
 is another copy of that body — so search reads the notes themselves now. At twelve
 hundred notes that is about forty milliseconds, and the box waits a quarter of a

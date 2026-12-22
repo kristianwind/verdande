@@ -37,12 +37,16 @@ type Attachment struct {
 }
 
 func (db *DB) ListComments(ctx context.Context, taskID string) ([]Comment, error) {
+	return db.commentsWhere(ctx, `c.task_id = ?`, taskID)
+}
+
+func (db *DB) commentsWhere(ctx context.Context, where string, args ...any) ([]Comment, error) {
 	rows, err := db.QueryContext(ctx, `
 		SELECT c.id, c.task_id, c.user_id, u.name, u.avatar_color, c.body,
 		       c.created_at, c.updated_at
 		FROM comments c JOIN users u ON u.id = c.user_id
-		WHERE c.task_id = ? AND c.deleted_at IS NULL
-		ORDER BY c.created_at`, taskID)
+		WHERE `+where+` AND c.deleted_at IS NULL
+		ORDER BY c.created_at`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -168,35 +172,25 @@ func (db *DB) CreateAttachment(ctx context.Context, a *Attachment) error {
 }
 
 func (db *DB) ListTaskAttachments(ctx context.Context, taskID string) ([]Attachment, error) {
-	rows, err := db.QueryContext(ctx,
-		`SELECT id, task_id, comment_id, group_id, note_id, filename, mime_type, size, path, uploaded_by, created_at
-		 FROM attachments WHERE task_id = ? ORDER BY created_at`, taskID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanAttachments(rows)
+	return db.attachmentsWhere(ctx, `task_id = ?`, taskID)
 }
 
 // ListNoteAttachments is the files inside one note — the pictures and scans that
 // came with it, and anything added since.
 func (db *DB) ListNoteAttachments(ctx context.Context, noteID string) ([]Attachment, error) {
-	rows, err := db.QueryContext(ctx,
-		`SELECT id, task_id, comment_id, group_id, note_id, filename, mime_type, size, path, uploaded_by, created_at
-		 FROM attachments WHERE note_id = ? ORDER BY created_at`, noteID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanAttachments(rows)
+	return db.attachmentsWhere(ctx, `note_id = ?`, noteID)
 }
 
 // ListGroupAttachments is the documents that belong to a whole group rather than
 // to anything inside it.
 func (db *DB) ListGroupAttachments(ctx context.Context, groupID string) ([]Attachment, error) {
+	return db.attachmentsWhere(ctx, `group_id = ?`, groupID)
+}
+
+func (db *DB) attachmentsWhere(ctx context.Context, where string, args ...any) ([]Attachment, error) {
 	rows, err := db.QueryContext(ctx,
 		`SELECT id, task_id, comment_id, group_id, note_id, filename, mime_type, size, path, uploaded_by, created_at
-		 FROM attachments WHERE group_id = ? ORDER BY created_at`, groupID)
+		 FROM attachments WHERE `+where+` ORDER BY created_at`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -209,16 +203,7 @@ func (db *DB) attachmentsByComment(ctx context.Context, commentIDs []string) (ma
 	for i, id := range commentIDs {
 		args[i] = id
 	}
-	rows, err := db.QueryContext(ctx,
-		`SELECT id, task_id, comment_id, group_id, note_id, filename, mime_type, size, path, uploaded_by, created_at
-		 FROM attachments WHERE comment_id IN (`+placeholders(len(commentIDs))+`)
-		 ORDER BY created_at`, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	list, err := scanAttachments(rows)
+	list, err := db.attachmentsWhere(ctx, `comment_id IN (`+placeholders(len(commentIDs))+`)`, args...)
 	if err != nil {
 		return nil, err
 	}

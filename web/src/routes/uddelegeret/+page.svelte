@@ -8,6 +8,7 @@
 	 * in a project it happens to have open.
 	 */
 	import { api } from '$lib/api.js';
+	import { connectivity } from '$lib/connectivity.svelte.js';
 	import { app } from '$lib/stores.svelte.js';
 	import TaskRow from '$lib/components/TaskRow.svelte';
 	import { t } from '$lib/i18n.svelte.js';
@@ -16,6 +17,7 @@
 	let loaded = $state(false);
 
 	$effect(() => {
+		connectivity.restored; // Loaded again when the server is back.
 		api.delegated().then((data) => {
 			people = data.people;
 			app.tasks = data.people.flatMap((p) => p.tasks);

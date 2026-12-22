@@ -1,8 +1,10 @@
 <script>
 	/** One project: its sections, its tasks, and who it is shared with. */
+	import { untrack } from 'svelte';
 	import { page } from '$app/stores';
 	import { goto } from '$app/navigation';
 	import { api, humanMessage } from '$lib/api.js';
+	import { connectivity } from '$lib/connectivity.svelte.js';
 	import { app, completedView, projectName, projectCalendarView } from '$lib/stores.svelte.js';
 	import { COLORS, colorVar } from '$lib/colors.js';
 	import { eventName, eventDetail } from '$lib/events.js';
@@ -52,6 +54,7 @@
 	let id = $derived($page.params.id);
 
 	$effect(() => {
+		connectivity.restored; // Loaded again when the server is back.
 		load(id);
 	});
 
@@ -67,6 +70,7 @@
 	$effect(() => {
 		const id = project?.id;
 		const name = project?.name;
+		connectivity.restored;
 		if (!id || !name) {
 			notes = [];
 			return;
@@ -86,7 +90,8 @@
 
 	async function load(projectId) {
 		if (!projectId) return;
-		status = 'loading';
+		// The same project once more is not a reason to take it off the screen.
+		if (untrack(() => project?.id) !== projectId) status = 'loading';
 		try {
 			// Sektioner findes ikke i noter-udgaven, hvor et projekt er en notesbog
 			// — og det er ikke bare støj: Promise.all kaster på den første, der

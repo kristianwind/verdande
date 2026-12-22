@@ -3,6 +3,8 @@
 	import { app, theme, sidebar } from '$lib/stores.svelte.js';
 	import Notifications from '$lib/components/Notifications.svelte';
 	import { connectivity } from '$lib/connectivity.svelte.js';
+	import { sync } from '$lib/local/sync.svelte.js';
+	import { untrack } from 'svelte';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/stores';
 	import Sidebar from '$lib/components/Sidebar.svelte';
@@ -11,7 +13,7 @@
 	import SignIn from '$lib/components/SignIn.svelte';
 	import NoConnection from '$lib/components/NoConnection.svelte';
 	import TaskDetail from '$lib/components/TaskDetail.svelte';
-	import { t } from '$lib/i18n.svelte.js';
+	import { t, tag } from '$lib/i18n.svelte.js';
 	import { setBadge } from '$lib/badge.js';
 	import { open as openInChosenBrowser, stored as storedOpener } from '$lib/linkopen.js';
 	import BeaconNotice from '$lib/components/BeaconNotice.svelte';
@@ -43,6 +45,23 @@
 		}
 		const timer = setTimeout(() => (showNet = true), 700);
 		return () => clearTimeout(timer);
+	});
+
+	// How old what is on the screen is. Said with the date when it is not from today:
+	// a clock time on its own would pass yesterday's list off as this morning's.
+	let fetched = $derived.by(() => {
+		if (!sync.at) return '';
+		const at = new Date(sync.at);
+		const today = at.toDateString() === new Date().toDateString();
+		return at.toLocaleString(tag(), {
+			...(today ? {} : { day: 'numeric', month: 'short' }),
+			hour: '2-digit',
+			minute: '2-digit'
+		});
+	});
+
+	$effect(() => {
+		if (connectivity.restored) untrack(() => app.user && app.refresh());
 	});
 
 	/**
@@ -420,7 +439,13 @@
 	{#if showNet}
 		<div class="netstatus" class:lost={connectivity.status === 'lost'} role="status">
 			<span class="net-dot" aria-hidden="true"></span>
-			{connectivity.status === 'lost' ? t('net.offline') : t('net.reconnecting')}
+			{#if connectivity.status !== 'lost'}
+				{t('net.reconnecting')}
+			{:else if fetched}
+				{t('net.reading', { when: fetched })}
+			{:else}
+				{t('net.offline')}
+			{/if}
 		</div>
 	{/if}
 {/if}
@@ -634,6 +659,16 @@
 		box-shadow: 0 4px 18px rgba(0, 0, 0, 0.14);
 		font-size: var(--text-xs);
 		color: var(--ink-muted);
+		white-space: nowrap;
+		/* It can stand here for a whole flight. What is under it can be pressed. */
+		pointer-events: none;
+	}
+
+	@media (max-width: 820px) {
+		.netstatus {
+			/* Below the buttons, which take the whole width here. */
+			top: calc(env(safe-area-inset-top) + 52px);
+		}
 	}
 
 	.net-dot {

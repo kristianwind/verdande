@@ -1,6 +1,7 @@
 <script>
 	/** I dag: what is overdue, and what is due today. */
 	import { api } from '$lib/api.js';
+	import { connectivity } from '$lib/connectivity.svelte.js';
 	import { app, clockOf } from '$lib/stores.svelte.js';
 	import TaskRow from '$lib/components/TaskRow.svelte';
 	import QuickAdd from '$lib/components/QuickAdd.svelte';
@@ -91,6 +92,7 @@
 	}
 
 	$effect(() => {
+		connectivity.restored; // Loaded again when the server is back.
 		load();
 	});
 

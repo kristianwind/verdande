@@ -156,6 +156,7 @@ tokens apart.
 | Method | Path | |
 |---|---|---|
 | `GET` | `/ws` | WebSocket. Live changes to projects you can see. |
+| `GET` | `/sync?since=` | What has changed since last time, deletions included. See [below](#keeping-a-copy). |
 | `GET` | `/notifications` | |
 | `GET` `POST` | `/feed`, `/feed/rotate` | The [calendar feed](caldav.md) URL. |
 | `GET` `POST` | `/mail-address`, `/mail-address/rotate` | The [mail-to-task](mail.md) address. |
@@ -175,6 +176,27 @@ socket.onmessage = (event) => {
 
 One-way by design: nothing a client sends over the socket changes anything. Writes
 go through the REST API, where the permission checks are.
+
+## Keeping a copy
+
+A client that has to work with no network keeps its own copy of what the account can
+see, and `GET /sync` keeps that copy current.
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" https://todo.example.dk/api/v1/sync
+```
+
+The first call brings everything, in parts: while `more` is true, ask again with the
+`cursor` you were just given. After that, `?since=<cursor>` brings what is new or
+changed, and `gone` names what was deleted or can no longer be seen.
+
+`reset: true` means the copy cannot be patched, because somebody was let into a
+project older than the cursor, or the server was restored from a backup. Ask again
+without `since` and drop whatever does not come back.
+
+Projects, sections, labels, filters and people come together as `lists`. Send the
+`lists_hash` you got as `?lists=` and they are left out until something in them has
+changed.
 
 ## Rate limits
 

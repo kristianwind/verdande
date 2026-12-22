@@ -15,6 +15,7 @@
 	 * read backwards from now, not by a due date the task no longer has.
 	 */
 	import { api } from '$lib/api.js';
+	import { connectivity } from '$lib/connectivity.svelte.js';
 	import { app } from '$lib/stores.svelte.js';
 	import { t, tag } from '$lib/i18n.svelte.js';
 	import TaskRow from '$lib/components/TaskRow.svelte';
@@ -22,6 +23,7 @@
 	let loaded = $state(false);
 
 	$effect(() => {
+		connectivity.restored; // Loaded again when the server is back.
 		app.loadTasks({ completed: 'only', limit: 200 }).then(() => (loaded = true));
 	});
 
