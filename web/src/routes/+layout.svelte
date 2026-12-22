@@ -96,15 +96,15 @@
 	 * det ikke — så et klik videre til en note eller en opgave beholder det navn,
 	 * vinduet åbnede med.
 	 *
-	 * Symmetrien er det, der gør det forudsigeligt. Uden `/`-halvdelen ville en
-	 * fane, der én gang havde set /urd, blive ved med at hedde urd, også på
-	 * opgavesiderne. I de installerede apps sker det aldrig — deres start_url er
-	 * hver sin dør — men en browserfane springer mellem dem hele tiden.
+	 * En opgaveside er også verdandes, når den åbnes i en browserfane. Fanen husker
+	 * sin dør længe, også når browseren åbner den igen næste dag, og stod der så på
+	 * kalenderen og hed urd, til nogen kom forbi forsiden. Den installerede urd-app
+	 * beholder sit navn overalt: dér er det vinduet, der er urd.
 	 */
 	$effect(() => {
 		const here = $page.url.pathname;
 		if (here === '/urd') app.enterUrd();
-		else if (here === '/') app.leaveUrd();
+		else if (here === '/' || (isTaskPage(here) && !installed())) app.leaveUrd();
 	});
 
 	/**
@@ -134,11 +134,16 @@
 		'/etiket'
 	];
 
+	const isTaskPage = (here) =>
+		TASK_PAGES.some((p) => here === p || (p !== '/' && here.startsWith(p + '/')));
+
+	/** Et vindue uden browserens ramme om. iOS har sit eget navn for det. */
+	const installed = () =>
+		navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+
 	$effect(() => {
 		if (!app.notesOnly) return;
-		const here = $page.url.pathname;
-		const taskPage = TASK_PAGES.some((p) => here === p || (p !== '/' && here.startsWith(p + '/')));
-		if (taskPage) goto('/noter', { replaceState: true });
+		if (isTaskPage($page.url.pathname)) goto('/noter', { replaceState: true });
 	});
 
 	/**
