@@ -1147,7 +1147,7 @@
 								<div class="rowline">
 									<button
 										class="row"
-										class:on={selectedId === note.id}
+										class:on={selectedId === note.id && !picked.size}
 										class:picked={picked.has(note.id)}
 										onclick={(e) => rowClick(e, note)}
 										draggable="true"
@@ -1171,7 +1171,7 @@
 												</span>
 											{:else if note.project_id && projectName(note.project_id)}
 												<span class="filed" title={projectName(note.project_id)}>
-													<span class="dot" style:background={projectColour(note.project_id)}></span>
+													<span class="dot" style:--dot={projectColour(note.project_id)}></span>
 													<span class="filed-name">{projectName(note.project_id)}</span>
 												</span>
 											{/if}
@@ -1894,21 +1894,26 @@
 		}
 	}
 
-	/* The open note, marked the way the menu marks the page you are on. */
+	/* The accent on the accent cannot be seen. */
+	.rowline:not(:hover) .row.on + .rowactions button {
+		color: var(--note-on-ink, var(--accent-ink));
+	}
+
+	/* The open note, filled as a selected row is on the Mac. A grey tone was too close to
+	   the one under the pointer to answer "which one am I in" at a glance. Not while notes are being picked: then
+	   only what Delete would take is marked. */
 	.row.on,
 	.row.on:hover {
-		background: var(--note-on-bg, color-mix(in srgb, var(--ink) 9%, transparent));
+		background: var(--note-on-bg, var(--accent));
 	}
 
-	.row.on strong {
-		color: var(--note-on-ink, var(--ink));
-	}
-
-	/* On a themed selection colour (Kul's gold), the row's own quieter tiers go dark
-	   too, or the date and the filed line vanish into it. Other themes have no
-	   --note-on-ink, so these fall back to their normal muted inks. */
+	.row.on strong,
 	.row.on .preview {
-		color: var(--note-on-ink, var(--ink-muted));
+		color: var(--note-on-ink, var(--accent-ink));
+	}
+
+	.row.on .filed .dot {
+		background: currentColor;
 	}
 
 	.row strong {
@@ -1963,6 +1968,7 @@
 
 	.filed .dot {
 		flex: none;
+		background: var(--dot);
 		width: 7px;
 		height: 7px;
 		border-radius: var(--radius-full);

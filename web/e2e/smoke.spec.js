@@ -4429,6 +4429,20 @@ test('en note viser sit projekt i listen, og en uden projekt viser ingenting', a
 	// Koden, men ikke hegnet om den.
 	await expect(row('Uden sted').locator('.snippet')).toHaveText('ssh vært');
 
+	// Den åbne note er fyldt med accentfarven, og kun den.
+	await row('Uden sted').click();
+	await page.mouse.move(0, 0);
+	const fill = (title) => row(title).evaluate((el) => getComputedStyle(el).backgroundColor);
+	const accent = await page.evaluate(() => {
+		const el = document.body.appendChild(document.createElement('i'));
+		el.style.background = 'var(--accent)';
+		const colour = getComputedStyle(el).backgroundColor;
+		el.remove();
+		return colour;
+	});
+	await expect.poll(() => fill('Uden sted')).toBe(accent);
+	expect(await fill('Lagt til side')).toBe('rgba(0, 0, 0, 0)');
+
 	expect(trouble).toEqual([]);
 });
 
