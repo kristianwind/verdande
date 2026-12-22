@@ -56,10 +56,26 @@ const value = (req) =>
 		req.onerror = () => reject(req.error);
 	});
 
+/**
+ * A transaction, on a new connection if the one there is has died.
+ *
+ * Safari drops the connection of an app that has been away for long, and does not
+ * always say so: the next transaction throws, and so would every one after it.
+ */
+async function begin(mode, stores) {
+	const db = await open();
+	try {
+		return db.transaction(stores, mode);
+	} catch {
+		opening = undefined;
+		db.close();
+		return (await open()).transaction(stores, mode);
+	}
+}
+
 /** Runs `work` in one transaction: all of it is written, or none of it. */
 async function within(mode, stores, work) {
-	const db = await open();
-	const tx = db.transaction(stores, mode);
+	const tx = await begin(mode, stores);
 	const finished = new Promise((resolve, reject) => {
 		tx.oncomplete = resolve;
 		tx.onabort = tx.onerror = () => reject(tx.error);
@@ -96,6 +112,12 @@ const same = (a, b) =>
 let held = null;
 
 export const copy = {
+	/** Lets go of a connection that has stopped answering. The next question gets a new
+	 *  one; what is there stays there. */
+	reconnect() {
+		opening = undefined;
+	},
+
 	async state() {
 		return within('readonly', ['about'], ({ about }) => value(about.get('state')));
 	},

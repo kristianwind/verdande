@@ -23,7 +23,7 @@ export class ApiError extends Error {
 }
 
 import { t } from './i18n.svelte.js';
-import { RIDE_OUT_MS, connectivity, sleepOrOnline } from './connectivity.svelte.js';
+import { RIDE_OUT_MS, connectivity, inTime, sleepOrOnline } from './connectivity.svelte.js';
 import { FilterError, answerable } from './local/answer.js';
 import { copy } from './local/copy.js';
 import { apiURL, appSession, authorize, deviceName, isNativeApp } from './platform.js';
@@ -34,6 +34,13 @@ const backoff = (attempt) => Math.min(500 * 2 ** attempt, 3000);
 
 /** How long a read waits for an answer to begin before the copy is used instead. */
 const SLOW_MS = 5000;
+/** How long the rest of an answer may take once it has begun. Generous, because a
+ *  slow line is not a dead one; it is here for the answer that stops. */
+const WHOLE_MS = 60_000;
+/** How long the copy may think about it before the server is asked after all. */
+const COPY_MS = 4000;
+/** How long the server gets to say that it is there. */
+const PING_MS = 5000;
 
 /**
  * True for an answer that did not come from verdande: a proxy or a tunnel in front
@@ -44,6 +51,25 @@ function fromGateway(res) {
 	const gateway = [502, 503, 504].includes(res.status) || (res.status >= 520 && res.status <= 530);
 	return gateway && !(res.headers.get('content-type') ?? '').includes('json');
 }
+
+/**
+ * Whether the server answers. Any answer from verdande itself will do.
+ *
+ * A plain fetch: `request` would retry, and what it concluded would be about the
+ * question asked and not about the server.
+ */
+connectivity.ask = async () => {
+	const stop = new AbortController();
+	try {
+		const res = await inTime(
+			fetch(apiURL('/auth/setup'), authorize({ signal: stop.signal, cache: 'no-store' })),
+			PING_MS
+		);
+		return !fromGateway(res);
+	} finally {
+		stop.abort();
+	}
+};
 
 /**
  * Runs `send` (a fetch), retrying only network failures for a short window.
@@ -194,7 +220,14 @@ async function request(method, path, body, options = {}) {
 	if (res.status === 204) return null;
 
 	let payload = null;
-	const text = await res.text();
+	let text;
+	try {
+		text = await inTime(res.text(), WHOLE_MS);
+	} catch (e) {
+		// It began and did not finish: the line went, or the server did.
+		if (e?.name === 'AbortError') throw e;
+		throw new ApiError(0, 'offline', 'svaret stoppede');
+	}
 	if (text) {
 		try {
 			payload = JSON.parse(text);
@@ -231,7 +264,7 @@ const KEPT = /^\/(auth\/setup|notifications|calendar|calendar\/events\?.*)$/;
  */
 async function ownAnswer(path) {
 	try {
-		return KEPT.test(path) ? await copy.kept(path) : await copy.answer(path);
+		return await inTime(KEPT.test(path) ? copy.kept(path) : copy.answer(path), COPY_MS);
 	} catch (e) {
 		if (e instanceof FilterError) {
 			throw new ApiError(422, 'validation_failed', e.message, { query: e.message });
@@ -286,7 +319,11 @@ function get(path, options = {}) {
 		};
 
 		const ask = async () => {
-			if (connectivity.isLost && (await standIn())) return;
+			if (connectivity.isLost) {
+				// Somebody is here and wants something: a good time to look again.
+				connectivity.check();
+				if (await standIn()) return;
+			}
 			timer = setTimeout(standIn, SLOW_MS);
 			try {
 				const answer = await request('GET', path, undefined, {
@@ -564,11 +601,9 @@ export const api = {
 	oauthApprove: (query, approve) => post('/oauth/approve', { query, approve }),
 
 	// --- this device's copy (see local/sync.svelte.js)
-	// Given up on as soon as a page would have been: it is also how the app finds out
-	// that the server is back, and "back" has to mean quick enough to use.
 	sync: async (since, lists) => {
 		const stop = new AbortController();
-		const timer = setTimeout(() => stop.abort(), SLOW_MS);
+		const timer = setTimeout(() => stop.abort(), WHOLE_MS / 2);
 		const query = new URLSearchParams();
 		if (since) query.set('since', since);
 		if (lists) query.set('lists', lists);
