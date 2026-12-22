@@ -5965,6 +5965,30 @@ test('entering through the urd door lands on the notes', async ({ page }) => {
 	expect(trouble).toEqual([]);
 });
 
+/**
+ * En browserfane husker sin dør, også når browseren åbner den igen næste dag. Så stod
+ * kalenderen og hed urd. En opgaveside er verdandes; det installerede urd-vindue
+ * beholder sit navn.
+ */
+test('en opgaveside hedder verdande, også i en fane, der har været i urd', async ({ page }) => {
+	const brand = page.getByRole('navigation', { name: /Hovedmenu|Main menu/ }).locator('.brand');
+	await page.goto('/urd');
+	await expect(brand.locator('.name')).toHaveText('urd');
+	await page.goto('/kalender');
+	await expect(brand.locator('.name')).toHaveText('verdande');
+	await expect(brand.locator('.logo')).toBeVisible();
+	await page.goto('/noter');
+	await expect(brand.locator('.name')).toHaveText('verdande');
+
+	await page.addInitScript(() =>
+		Object.defineProperty(navigator, 'standalone', { get: () => true })
+	);
+	await page.goto('/urd');
+	await expect(page).toHaveURL(/\/noter$/);
+	await page.goto('/kalender');
+	await expect(brand.locator('.name')).toHaveText('urd');
+});
+
 test('the verdande door is unaffected by the urd one', async ({ page }) => {
 	// The control, and it is the half that stops the face from being a rename: a
 	// window that never went through /urd must be verdande, in the same browser,

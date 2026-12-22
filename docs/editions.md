@@ -91,6 +91,10 @@ the service worker. `sessionStorage` is per window, and an installed PWA is its 
 window. It survives a reload, which it must — after the first navigation the
 address is `/noter` and nobody passes through `/urd` again.
 
+In a browser tab the face ends at the first page that is verdande's own, such as the
+calendar: a tab is kept, and restored, long after anybody remembers which door it came
+in through. An installed urd keeps its name on every page.
+
 !!! note "One thing the two doors cannot have separately"
     Theme, typeface and text size are shared, because they are in the localStorage
     the origin shares. That was a deliberate choice: splitting them per face would
