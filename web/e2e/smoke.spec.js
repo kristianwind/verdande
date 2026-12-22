@@ -1934,7 +1934,9 @@ test('kontoens sprog skifter hele fladen, ikke kun parseren', async ({ page }) =
 	await page.goto('/upcoming');
 	await page.getByRole('button', { name: 'Month', exact: true }).click();
 	await expect(page.locator('.calendar h2')).not.toContainText(
-		/januar|februar|marts|maj|juni|juli|oktober|december/i
+		// Lower case only: Danish writes its months that way and English does not, and
+		// "December" is spelled the same in both — so with /i this failed every December.
+		/januar|februar|marts|maj|juni|juli|oktober|december/
 	);
 
 	// The Inbox is named by the server at account creation, before anybody has seen
