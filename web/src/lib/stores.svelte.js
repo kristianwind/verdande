@@ -11,6 +11,8 @@
  * is told — which is rare, and much better than a spinner on every click.
  */
 
+import { MediaQuery, SvelteMap } from 'svelte/reactivity';
+import { untrack } from 'svelte';
 import { api, ApiError, humanMessage } from './api.js';
 import { i18n, t } from './i18n.svelte.js';
 import { appSession, isNativeApp } from './platform.js';
@@ -30,6 +32,19 @@ async function socketURL() {
 	const base = appSession.server().replace(/^http/, 'ws');
 	return `${base}/api/v1/ws?ticket=${encodeURIComponent(ticket)}`;
 }
+
+/** The fields that decide where in a list a task is drawn. See `placed`. */
+const PLACING = [
+	'due_date',
+	'due_datetime',
+	'project_id',
+	'section_id',
+	'assignee_id',
+	'priority',
+	'labels',
+	'snoozed_until',
+	'completed'
+];
 
 class AppState {
 	user = $state(null);
@@ -236,11 +251,87 @@ class AppState {
 	}
 
 	openDetail(id) {
+		this.#detailWas = this.get(id) ?? null;
 		this.detailId = id;
 	}
 
 	closeDetail() {
 		this.detailId = null;
+		this.#detailWas = null;
+	}
+
+	// --- opened where it stands ---------------------------------------------------
+	//
+	// A task opens in its own row when there is one, and in a panel at the side
+	// when there is not — a card on a board, a block in the calendar, a search
+	// result. The rows say they are here; the layout asks whether one of them has
+	// the open task, and draws the panel only when none does.
+	//
+	// On a phone it is always the panel, which is the whole screen there: a card
+	// with a keyboard under it leaves two lines of list and no room for either.
+
+	#wide = new MediaQuery('min-width: 821px', true);
+	#rows = new SvelteMap();
+	/** The open task as it was when it was opened. See `placed`. */
+	#detailWas = $state.raw(null);
+
+	/** A row for this task is on the page. Returns what takes it off again. */
+	rowMounted(id) {
+		untrack(() => this.#rows.set(id, (this.#rows.get(id) ?? 0) + 1));
+		return () =>
+			untrack(() => {
+				const left = (this.#rows.get(id) ?? 1) - 1;
+				if (left > 0) this.#rows.set(id, left);
+				else this.#rows.delete(id);
+			});
+	}
+
+	/** Whether the open task is drawn in its row rather than in the side panel. */
+	get detailInline() {
+		return this.#wide.current && this.detailId !== null && this.#rows.has(this.detailId);
+	}
+
+	/**
+	 * Where a task belongs in a list, which for the open one is where it was.
+	 *
+	 * Moving the date of an open task to tomorrow is the ordinary thing to do in
+	 * I dag, and by the list's own rule the row then leaves — taking the card, and
+	 * whatever else you were about to change in it, away from under the pointer.
+	 * So the lists sort by this instead of by the task: the open one stays put
+	 * until it is closed, and is then filed where it now belongs.
+	 */
+	placed(task) {
+		if (task.id !== this.detailId || !this.#detailWas) return task;
+		const placed = { ...task };
+		for (const field of PLACING) placed[field] = this.#detailWas[field];
+		return placed;
+	}
+
+	// --- the page's quick-add field -------------------------------------------------
+
+	/** How many of them are mounted: is there one to write in? */
+	quickAddFields = $state(0);
+	/** The project it adds to, so the phone's own sheet adds to the same one. */
+	quickAddProject = $state(undefined);
+
+	/** The page's field is here. Returns what takes it off again. */
+	quickAddMounted(projectId) {
+		untrack(() => {
+			this.quickAddFields += 1;
+			this.quickAddProject = projectId;
+		});
+		return () =>
+			untrack(() => {
+				this.quickAddFields -= 1;
+				if (this.quickAddProject === projectId) this.quickAddProject = undefined;
+			});
+	}
+
+	/** Puts the cursor in the page's quick-add field and returns it, if it has one. */
+	focusQuickAdd() {
+		const field = document.querySelector('[data-quickadd]');
+		field?.focus();
+		return field;
 	}
 
 	async load() {

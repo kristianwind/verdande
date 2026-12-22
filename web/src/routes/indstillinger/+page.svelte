@@ -760,9 +760,18 @@
 
 	.size-field label {
 		font-size: var(--text-xs);
-		text-transform: uppercase;
-		letter-spacing: 0.06em;
 		color: var(--ink-faint);
+	}
+
+	.size-field select {
+		width: 100%;
+		padding: var(--s2);
+		font: inherit;
+		font-size: var(--text-sm);
+		color: var(--ink);
+		background: var(--surface-sunken);
+		border: 1px solid var(--line);
+		border-radius: var(--radius);
 	}
 
 	.look-row {
@@ -963,7 +972,6 @@
 		background: var(--surface-sunken);
 		border: 1px solid var(--line);
 		border-radius: var(--radius);
-		letter-spacing: 0.08em;
 		overflow-wrap: anywhere;
 	}
 

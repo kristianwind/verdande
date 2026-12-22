@@ -30,14 +30,14 @@
 			.finally(() => (loaded = true));
 	});
 
-	let open = $derived(app.tasks.filter((t) => !t.completed));
+	let open = $derived(app.tasks.filter((task) => !app.placed(task).completed));
 </script>
 
 <div class="view">
 	<header><h1>@{name}</h1></header>
 
 	{#each open as task (task.id)}
-		<TaskRow {task} />
+		<TaskRow {task} place />
 	{/each}
 
 	{#if loaded && !open.length}

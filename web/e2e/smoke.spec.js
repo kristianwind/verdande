@@ -366,18 +366,25 @@ test('en opgave kan slumres og hentes frem igen', async ({ page }) => {
 	await box.fill('Alfa i dag');
 	await box.press('Enter');
 
-	// Snooze it to tomorrow from its drawer.
+	// Snooze it to tomorrow, from behind the date.
 	await page.getByText('Alfa', { exact: true }).click();
-	const drawer = page.getByRole('complementary', { name: 'Opgave' });
-	await drawer.getByRole('button', { name: 'I morgen' }).click();
+	const card = page.getByRole('complementary', { name: 'Opgave' });
+	await card.getByRole('button', { name: 'Dato: I dag' }).click();
+	await card.getByRole('button', { name: 'I morgen' }).click();
+	// The open card says so itself: there is no row behind it to look at.
+	await expect(card.getByText(/Slumret til/).first()).toBeVisible();
+	await page.keyboard.press('Escape');
 
 	// The row greys — it carries the snoozed class and a "slumret til" mark.
 	const alfa = page.locator('.row', { hasText: 'Alfa' });
 	await expect(alfa).toHaveClass(/snoozed/);
 	await expect(alfa.locator('.snooze-mark')).toBeVisible();
 
-	// The drawer now offers to wake it, and waking takes the grey off.
-	await drawer.getByRole('button', { name: 'Væk nu' }).click();
+	// Opened again it offers to wake it, and waking takes the grey off.
+	await page.getByText('Alfa', { exact: true }).click();
+	await card.getByRole('button', { name: 'Dato: I dag' }).click();
+	await card.getByRole('button', { name: 'Væk nu' }).click();
+	await page.keyboard.press('Escape');
 	await expect(alfa).not.toHaveClass(/snoozed/);
 
 	expect(trouble).toEqual([]);
@@ -402,8 +409,10 @@ test('en opgave kan åbnes og redigeres', async ({ page }) => {
 	// that used to fail: three concurrent writes met SQLite's deferred BEGIN and
 	// one of them came back a 500.
 	await drawer.getByLabel('Beskrivelse').fill('Inden fredag.');
+	await drawer.getByRole('button', { name: 'Undertask', exact: true }).click();
 	await drawer.getByLabel('Ny undertask').fill('lav dispositionen');
 	await drawer.getByLabel('Ny undertask').press('Enter');
+	await drawer.getByRole('button', { name: 'Kommentar', exact: true }).click();
 	await drawer.getByLabel('Ny kommentar').fill('Anders har materialet.');
 	await drawer.getByRole('button', { name: 'Skriv' }).click();
 
@@ -4209,6 +4218,9 @@ test('en opgave kan få et klokkeslæt, og beholder det når den flyttes', async
 	// Klokkeslættet sættes i ruden. Feltet er tomt til at begynde med: en opgave
 	// uden tid er det almindelige, og 00:00 ville påstå noget om midnat.
 	await page.getByText('ringe til tandlægen').click();
+	// Datoen er et mærke på kortet; felterne ligger bag det.
+	const datoMærke = page.getByRole('button', { name: /^Dato/ });
+	await datoMærke.click();
 	const time = page.getByLabel('Klokkeslæt');
 	await expect(time).toHaveValue('');
 	// Tidligt på dagen med vilje: gitteret begynder klokken otte, så opgaven står
@@ -4222,6 +4234,7 @@ test('en opgave kan få et klokkeslæt, og beholder det når den flyttes', async
 	// Gemt hos serveren, ikke kun i feltet: genindlæst og åbnet igen.
 	await page.reload();
 	await page.getByText('ringe til tandlægen').click();
+	await datoMærke.click();
 	await expect(page.getByLabel('Klokkeslæt'), 'klokkeslættet blev ikke gemt').toHaveValue('08:30');
 
 	// Og datoen kan rettes bagefter uden at tage timen med sig.
@@ -4233,6 +4246,7 @@ test('en opgave kan få et klokkeslæt, og beholder det når den flyttes', async
 	await datoGemt;
 	await page.reload();
 	await page.getByText('ringe til tandlægen').click();
+	await datoMærke.click();
 	await expect(
 		page.getByLabel('Klokkeslæt'),
 		'et gem af datoen ryddede klokkeslættet'
@@ -5380,7 +5394,8 @@ test('en indsat liste bliver til opgaver, og de indrykkede bliver underopgaver',
 		'\n'
 	);
 
-	await page.getByLabel('Ny opgave').click();
+	await page.getByRole('button', { name: 'Ny opgave', exact: true }).click();
+	await expect(page.getByLabel('Ny opgave')).toBeFocused();
 	// En rigtig indsættelses-hændelse. At skrive teksten ind i feltet ville springe
 	// netop det over, prøven handler om — browseren smider linjeskiftene væk.
 	await page.evaluate((tekst) => {
@@ -5413,7 +5428,9 @@ test('en indsat liste bliver til opgaver, og de indrykkede bliver underopgaver',
 
 	// Afkrydsningen var indhold: den linje kom ind som gjort, så rækken tæller
 	// én af to. Målt på tælleren frem for på en streg gennem teksten — tælleren
-	// er det, serveren har gemt, stregen er, hvordan den tegnes.
+	// er det, serveren har gemt, stregen er, hvordan den tegnes. Rækken er kortet,
+	// mens den er åben, så den lukkes for at blive talt.
+	await page.keyboard.press('Escape');
 	await expect(page.getByRole('button', { name: /Flytte garagen 1\/2/ })).toBeVisible();
 
 	// Og "Male døren" hang ikke under noget: den stod uden indrykning.
@@ -5422,6 +5439,8 @@ test('en indsat liste bliver til opgaver, og de indrykkede bliver underopgaver',
 	// Den anden halvdel af "enten opgaver eller undertasks": hvor man indsætter,
 	// afgør hvad linjerne bliver. Her er opgavens egen rude åben, så de bliver
 	// undertasks under den — uden at nogen skal vælge noget.
+	await page.getByText('Flytte garagen', { exact: true }).click();
+	await expect(page.getByLabel('Ny undertask')).toBeVisible();
 	await page.evaluate((tekst) => {
 		const dt = new DataTransfer();
 		dt.setData('text/plain', tekst);
@@ -5435,6 +5454,8 @@ test('en indsat liste bliver til opgaver, og de indrykkede bliver underopgaver',
 	await flere.getByRole('button', { name: 'Opret 2 opgaver' }).click();
 
 	// To mere under den samme opgave: fire undertasks, én af dem lukket.
+	await expect(flere).toHaveCount(0);
+	await page.keyboard.press('Escape');
 	await expect(page.getByRole('button', { name: /Flytte garagen 1\/4/ })).toBeVisible();
 
 	expect(trouble).toEqual([]);
@@ -6196,6 +6217,184 @@ test('knappen findes ikke i urd-ansigtet', async ({ page }) => {
 	// Kontrollen: samme telefon, den anden dør, og så er den der.
 	await page.goto('/');
 	await expect(page.getByRole('button', { name: 'Tal en opgave ind' })).toBeVisible();
+});
+
+/**
+ * En opgave folder sig ud dér, hvor den står, og bliver stående, mens man retter i
+ * den.
+ *
+ * Det andet er det, der kan gå galt. I dag viser det, der er i dag — så i det
+ * øjeblik datoen bliver i morgen, hører rækken ikke længere til på siden, og efter
+ * listens egen regel ville kortet forsvinde under hånden på den, der sad og skrev
+ * i det.
+ */
+test('en opgave folder sig ud i listen og bliver stående, mens datoen ændres', async ({ page }) => {
+	const trouble = watchForTrouble(page);
+	await page.goto('/');
+	const i = new Date();
+	const iMorgen = new Date(i.getFullYear(), i.getMonth(), i.getDate() + 1);
+	const dato = iMorgen.toLocaleDateString('sv-SE');
+
+	const box = page.getByLabel('Ny opgave');
+	for (const navn of ['stryge gardiner', 'vaske vinduer']) {
+		await box.fill(`${navn} i dag`);
+		await box.press('Enter');
+		await expect(page.getByText(navn, { exact: true })).toBeVisible();
+	}
+
+	await page.getByText('stryge gardiner', { exact: true }).click();
+	const kort = page.getByRole('complementary', { name: 'Opgave' });
+	// I rækken og ikke ved siden af: det er `.row`, der rummer kortet.
+	await expect(page.locator('.row').getByRole('complementary', { name: 'Opgave' })).toHaveCount(1);
+	await expect(kort.getByLabel('Opgavens tekst')).toHaveValue('stryge gardiner');
+
+	await kort.getByRole('button', { name: 'Dato: I dag' }).click();
+	const gemt = opgaveGemt(page);
+	await page.locator('#due').fill(dato);
+	await gemt;
+	await expect(kort.getByRole('button', { name: 'Dato: I morgen' })).toBeVisible();
+	await expect(kort, 'kortet forsvandt med datoen').toBeVisible();
+
+	// Et klik et andet sted lukker det, og så er opgaven dér, hvor den nu hører til.
+	await page.getByRole('heading', { name: 'I dag', level: 1 }).click();
+	await expect(kort).toBeHidden();
+	await expect(page.getByText('stryge gardiner', { exact: true })).toHaveCount(0);
+	await expect(page.getByText('vaske vinduer', { exact: true })).toBeVisible();
+	await page.goto('/upcoming');
+	await expect(page.getByText('stryge gardiner', { exact: true })).toBeVisible();
+
+	expect(trouble).toEqual([]);
+});
+
+/** Escape lukker, og det, der stod i feltet, går ikke tabt. */
+test('det, man var ved at skrive, bliver gemt, når opgaven lukkes med Escape', async ({ page }) => {
+	await page.goto('/');
+	const task = await apiCall(page, 'POST', '/tasks', { content: 'halv tanke' });
+	const inbox = await apiCall(page, 'GET', '/tasks/' + task.id);
+	await page.goto('/projekt/' + inbox.project_id);
+
+	await page.getByText('halv tanke', { exact: true }).click();
+	await page.getByLabel('Opgavens tekst').fill('hel tanke');
+	await page.keyboard.press('Escape');
+
+	await expect(page.getByRole('complementary', { name: 'Opgave' })).toBeHidden();
+	await expect
+		.poll(async () => (await apiCall(page, 'GET', '/tasks/' + task.id)).content)
+		.toBe('hel tanke');
+});
+
+/**
+ * Feltet er der, når der bliver bedt om det, og ellers ikke.
+ *
+ * Og det folder sig ikke sammen, mens der bliver trykket: feltet forlades på vejen
+ * NED, og en liste, der rykker op imens, lader klikket ramme rækken under den, man
+ * sigtede på.
+ */
+test('Ny opgave folder feltet ud, og et klik rammer det, der blev sigtet på', async ({ page }) => {
+	const trouble = watchForTrouble(page);
+	await page.goto('/');
+	const box = page.getByLabel('Ny opgave');
+	for (const navn of ['nummer et', 'nummer to', 'nummer tre']) {
+		await box.fill(`${navn} i dag`);
+		await box.press('Enter');
+		await expect(page.getByText(navn, { exact: true })).toBeVisible();
+	}
+	await page.reload();
+
+	const form = page.locator('form.quickadd.away');
+	await expect(form, 'feltet står fremme uden at nogen har bedt om det').toHaveCount(1);
+	await page.getByRole('button', { name: 'Ny opgave', exact: true }).click();
+	await expect(box).toBeFocused();
+	await expect(form).toHaveCount(0);
+
+	// Med musen i to halve, som en hånd gør det: rækken må ikke flytte sig imellem.
+	const maal = page.getByText('nummer to', { exact: true });
+	const foer = await maal.boundingBox();
+	await page.mouse.move(foer.x + 5, foer.y + 5);
+	await page.mouse.down();
+	await page.waitForTimeout(150);
+	expect((await maal.boundingBox()).y, 'listen rykkede under trykket').toBeCloseTo(foer.y, 0);
+	await page.mouse.up();
+	await expect(page.getByLabel('Opgavens tekst')).toHaveValue('nummer to');
+	await expect(form, 'og bagefter er feltet væk igen').toHaveCount(1);
+
+	expect(trouble).toEqual([]);
+});
+
+/**
+ * Et kort, der åbnes nederst på siden, kommer helt frem.
+ *
+ * Beskrivelse og delopgaver hentes, efter at kortet er foldet ud, så det vokser,
+ * mens man kigger på det — og blev der kun rullet ved åbningen, stod det nederste
+ * af kortet, ikonerne med dato og etiketter, under skærmkanten.
+ */
+test('et kort, der åbnes nederst på siden, er helt i syne', async ({ page }) => {
+	await page.setViewportSize({ width: 1280, height: 640 });
+	await page.goto('/');
+	const projekt = await apiCall(page, 'POST', '/projects', { name: 'Nederst' });
+	let sidste;
+	for (let n = 1; n <= 9; n++) {
+		sidste = await apiCall(page, 'POST', '/tasks', {
+			content: `række ${n}`,
+			project_id: projekt.id,
+			description: n === 9 ? 'en linje\nog en til\nog en tredje' : ''
+		});
+	}
+	for (const navn of ['del et', 'del to']) {
+		await apiCall(page, 'POST', '/tasks', {
+			content: navn,
+			project_id: projekt.id,
+			parent_id: sidste.id
+		});
+	}
+	await page.goto('/projekt/' + projekt.id);
+	await page.getByText('række 9', { exact: true }).click();
+
+	const kort = page.getByRole('complementary', { name: 'Opgave' });
+	await expect(kort.getByText('del to')).toBeVisible();
+	await expect(kort).toBeInViewport({ ratio: 1 });
+});
+
+/** Det med et klokkeslæt for sig, i klokkens orden, og det forfaldne til i dag. */
+test('I dag har en tidsplan, og det forfaldne kan flyttes til i dag og tilbage igen', async ({
+	page
+}) => {
+	const trouble = watchForTrouble(page);
+	await page.goto('/');
+	const i = new Date();
+	const dag = (n) =>
+		new Date(i.getFullYear(), i.getMonth(), i.getDate() + n).toLocaleDateString('sv-SE');
+	const lav = (content, due_date, due_time) =>
+		apiCall(page, 'POST', '/tasks', { content, due_date, due_time });
+	await lav('frokost med Ida', dag(0), '12:15');
+	await lav('morgenmøde med Bo', dag(0), '07:45');
+	const gammel = await lav('gammelt opkald', dag(-3), '10:30');
+	await page.reload();
+
+	const plan = page.locator('section').filter({
+		has: page.getByRole('heading', { name: 'Tidsplan' })
+	});
+	const tekster = (await plan.locator('.content').allTextContents()).map((x) => x.trim());
+	expect(tekster.indexOf('morgenmøde med Bo')).toBeGreaterThanOrEqual(0);
+	expect(tekster.indexOf('morgenmøde med Bo')).toBeLessThan(tekster.indexOf('frokost med Ida'));
+	await expect(plan.locator('time').first()).toHaveText(/^\d\d[.:]\d\d$/);
+
+	const hent = () => apiCall(page, 'GET', '/tasks/' + gammel.id);
+	const foer = await hent();
+	await page.getByRole('button', { name: 'Flyt til i dag' }).click();
+	// Datoen flytter, og klokken gør ikke.
+	await expect.poll(async () => (await hent()).due_date).toBe(dag(0));
+	expect((await hent()).due_datetime.slice(11)).toBe(foer.due_datetime.slice(11));
+	await expect(plan.getByText('gammelt opkald')).toBeVisible();
+
+	await page
+		.locator('.toast')
+		.filter({ hasText: 'flyttet til i dag' })
+		.getByRole('button', { name: 'Fortryd' })
+		.click();
+	await expect.poll(async () => (await hent()).due_datetime).toBe(foer.due_datetime);
+
+	expect(trouble).toEqual([]);
 });
 
 /** Calls the API as the signed-in page does, and returns the parsed body. */

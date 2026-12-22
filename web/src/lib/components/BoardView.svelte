@@ -156,7 +156,8 @@
 						ondragstart={(e) => onDragStart(e, task)}
 						ondragend={() => (draggingId = null)}
 					>
-						<TaskRow {task} />
+						<!-- Opened at the side: a column is too narrow to unfold a task in. -->
+						<TaskRow {task} unfolds={false} />
 					</div>
 				{/each}
 
@@ -275,7 +276,7 @@
 		flex: 0 0 300px;
 		max-width: 300px;
 		background: var(--surface-sunken);
-		border: 1px solid var(--line);
+		border: 1px solid transparent;
 		border-radius: var(--radius-lg);
 		padding: var(--s3);
 		scroll-snap-align: start;
@@ -298,11 +299,9 @@
 	}
 
 	h2 {
-		font-size: var(--text-xs);
-		font-weight: 560;
-		text-transform: uppercase;
-		letter-spacing: 0.06em;
-		color: var(--ink-faint);
+		font-size: var(--text-sm);
+		font-weight: 600;
+		letter-spacing: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
@@ -322,7 +321,7 @@
 	}
 
 	.card {
-		background: var(--surface);
+		background: var(--surface-raised);
 		border: 1px solid var(--line);
 		border-radius: var(--radius);
 		padding: 0 var(--s2);
@@ -339,12 +338,6 @@
 	.card.dragging {
 		opacity: 0.4;
 		cursor: grabbing;
-	}
-
-	/* The row draws its own bottom border for the list view, which is a stray
-	   line inside a card. */
-	.card :global(.row) {
-		border-bottom: none;
 	}
 
 	.card :global(.row:hover) {

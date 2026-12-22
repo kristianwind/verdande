@@ -27,7 +27,7 @@
 
 	// Read back out of the store, so a task reopened from here leaves the list at
 	// once rather than on the next load — which is the whole reason to be here.
-	let done = $derived(app.tasks.filter((task) => task.completed));
+	let done = $derived(app.tasks.filter((task) => app.placed(task).completed));
 
 	/**
 	 * Grouped by the day it was closed.
@@ -85,9 +85,9 @@
 
 	{#each days as day (day.date)}
 		<section>
-			<h2>{heading(day.date)}</h2>
+			<h2 class="list-head">{heading(day.date)}</h2>
 			{#each day.tasks as task (task.id)}
-				<TaskRow {task} />
+				<TaskRow {task} place />
 			{/each}
 		</section>
 	{/each}
@@ -122,16 +122,6 @@
 		margin-bottom: var(--s5);
 	}
 
-	h2 {
-		font-size: var(--text-xs);
-		font-weight: 560;
-		text-transform: uppercase;
-		letter-spacing: 0.06em;
-		color: var(--ink-faint);
-		padding-bottom: var(--s2);
-		border-bottom: 1px solid var(--line);
-		margin-bottom: var(--s2);
-	}
 
 	.empty {
 		font-size: var(--text-sm);

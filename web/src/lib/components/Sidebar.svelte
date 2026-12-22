@@ -9,7 +9,7 @@
 	import { page } from '$app/stores';
 	import { goto } from '$app/navigation';
 
-	let { onnavigate } = $props();
+	let { onnavigate, onsearch = undefined } = $props();
 
 	let adding = $state(false);
 	let newName = $state('');
@@ -496,6 +496,17 @@
 		<span class="name">{app.productSlug}</span>
 	</div>
 
+	{#if onsearch}
+		<button class="find" onclick={onsearch}>
+			<svg viewBox="0 0 24 24" aria-hidden="true">
+				<circle cx="11" cy="11" r="6.5" />
+				<path d="M20 20l-4.2-4.2" />
+			</svg>
+			<span>{t('nav.search')}</span>
+			<kbd aria-hidden="true">⌘K</kbd>
+		</button>
+	{/if}
+
 	<div class="views">
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<!-- The fixed views, in the order this person put them.
@@ -579,16 +590,9 @@
 								/>
 							</svg>
 						{:else if item.key === 'today'}
-							<!-- A star, the way Things marks Today: the one view you open first. -->
-							<svg class="mark" viewBox="0 0 16 16" aria-hidden="true">
-								<path
-									d="M8 2l1.7 3.6 3.9.5-2.9 2.7.7 3.9L8 10.9 4.6 13.4l.7-3.9L2.4 6.1l3.9-.5z"
-									fill="none"
-									stroke="currentColor"
-									stroke-width="1.3"
-									stroke-linejoin="round"
-								/>
-							</svg>
+							<!-- Today's own number, the way a calendar's icon carries it: the one
+							     mark here that says something new every morning. -->
+							<span class="mark date" aria-hidden="true">{new Date().getDate()}</span>
 						{:else if item.key === 'upcoming'}
 							<!-- A calendar with a day marked — the Calendar view carries the plain
 							     grid, so the marked day keeps the two apart. -->
@@ -1152,12 +1156,12 @@
 		flex: none;
 		display: flex;
 		flex-direction: column;
-		gap: var(--s5);
+		gap: var(--s4);
 		/* A few pixels more air down each side than the rows strictly need, so the
 		   menu breathes rather than sitting flush against its own edges. */
 		padding: var(--s4) calc(var(--s3) + 3px);
 		background: var(--surface-sunken);
-		border-right: 1px solid var(--line);
+		border-right: 1px solid var(--sidebar-edge);
 		/* Selve bjælken ruller ikke længere — .scroller gør. `hidden` frem for
 		   ingenting, fordi den stadig er den yderste kant: løber en række over,
 		   skal den klippes her og ikke skubbe kolonnen bredere. */
@@ -1261,6 +1265,44 @@
 		padding: 0 var(--s2);
 	}
 
+	/* Looks like a field and is a door: the palette it opens is where one types. */
+	.find {
+		display: flex;
+		align-items: center;
+		gap: var(--s2);
+		flex: none;
+		height: 30px;
+		padding: 0 var(--s2);
+		border-radius: var(--radius);
+		background: var(--nav-hover-bg);
+		color: var(--ink-faint);
+		font-size: var(--text-sm);
+		text-align: left;
+	}
+
+	.find:hover {
+		color: var(--ink);
+	}
+
+	.find span {
+		flex: 1;
+	}
+
+	.find svg {
+		width: 14px;
+		height: 14px;
+		flex: none;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 2;
+		stroke-linecap: round;
+	}
+
+	.find kbd {
+		font-family: inherit;
+		font-size: var(--text-xs);
+	}
+
 	.rune {
 		font-size: var(--text-xl);
 		color: var(--accent);
@@ -1323,41 +1365,48 @@
 		border-radius: 1px;
 	}
 
-	/* Arket. Samme plads som prikken, så teksten står på linje med resten af runden
-	   — mærket skifter, kolonnen gør ikke. */
+	/* A white glyph on a small coloured square. The fixed views carry a colour of
+	   their own and keep it whether or not they are the active row: it is what they
+	   are found by. Darkened, because the colours are picked to be seen as dots and
+	   half of them are too light to read white on. */
 	.mark {
-		width: 13px;
-		height: 13px;
-		/* Prikken er 6px bred, og et 13px mærke ville skubbe etiketten tre pixels ud
-		   af flugt med de andre. Negativ margen på hver side lægger det tilbage. */
-		margin: 0 -3.5px;
-		color: var(--ink-faint);
+		width: 18px;
+		height: 18px;
+		padding: 2.5px;
+		border-radius: 5px;
+		color: #fff;
+		background: color-mix(in srgb, var(--mark, var(--color-graphite)) 84%, #000);
 		flex: none;
 	}
 
-	/* The fixed views carry a colour of their own, the way Things does — the star
-	   amber, the Inbox blue — and keep it whether or not they are the active row.
-	   So no active-state override here; the colour is the icon's identity. */
-	[data-view='inbox'] .mark {
-		color: var(--color-blue);
+	.mark.date {
+		display: grid;
+		place-items: center;
+		padding: 0;
+		background: var(--accent);
+		color: var(--accent-ink);
+		font-size: 10px;
+		font-weight: 700;
+		line-height: 1;
 	}
-	[data-view='today'] .mark {
-		color: var(--color-amber);
+
+	[data-view='inbox'] {
+		--mark: var(--color-blue);
 	}
-	[data-view='upcoming'] .mark {
-		color: var(--color-tomato);
+	[data-view='upcoming'] {
+		--mark: var(--color-tomato);
 	}
-	[data-view='delegated'] .mark {
-		color: var(--color-violet);
+	[data-view='delegated'] {
+		--mark: var(--color-violet);
 	}
-	[data-view='notes'] .mark {
-		color: var(--color-teal);
+	[data-view='notes'] {
+		--mark: var(--color-teal);
 	}
-	[data-view='calendar'] .mark {
-		color: var(--color-indigo);
+	[data-view='calendar'] {
+		--mark: var(--color-indigo);
 	}
-	[data-view='all'] .mark {
-		color: var(--color-green);
+	[data-view='all'] {
+		--mark: var(--color-graphite);
 	}
 
 	.group-head {
@@ -1378,15 +1427,14 @@
 		background: var(--surface-sunken);
 	}
 
-	/* Every heading — the system sections and the user's groups — reads the same:
-	   a mark, then a bold plainly-cased name. What used to set them apart (one a
-	   faint uppercase label, the other a bold name with a coloured dot) is gone. */
+	/* Every heading — the system sections and the user's groups — reads the same: a
+	   mark, then a small quiet name. Smaller than the rows under it and in the faint
+	   ink, because it names a group of places rather than being one. */
 	h2 {
-		font-size: var(--menu-size);
+		font-size: calc(var(--menu-size) * 0.87);
 		font-weight: 600;
-		/* Kul sets these headings to a quiet grey (--heading-ink); every other theme
-		   falls back to the reading ink and keeps them bold and bright. */
-		color: var(--heading-ink, var(--ink));
+		letter-spacing: 0;
+		color: var(--heading-ink, var(--ink-faint));
 	}
 
 	/* The heading's mark, in the muted ink so the bold name still leads. Sized and
@@ -1394,8 +1442,9 @@
 	.head-icon {
 		width: 14px;
 		height: 14px;
+		margin: 0 2px;
 		flex: none;
-		color: var(--ink-muted);
+		color: var(--ink-faint);
 	}
 
 	/* Only the square icon buttons — "+" and the folder — and asked for by class
@@ -1616,34 +1665,30 @@
 	a {
 		display: flex;
 		align-items: center;
-		gap: var(--s3);
-		padding: var(--s2) var(--s2);
+		gap: 10px;
+		padding: 5px var(--s2);
 		border-radius: var(--radius);
-		color: var(--ink-muted);
+		color: var(--ink);
 		text-decoration: none;
-		/* Its own size (Settings → Appearance) and medium weight, so the menu items
-		   carry more than the muted small text they used to and read at a glance. */
+		/* Its own size: Settings → Appearance. */
 		font-size: var(--menu-size);
-		font-weight: 500;
+		font-weight: 400;
 		transition:
 			background var(--fast) var(--ease),
 			color var(--fast) var(--ease);
 	}
 
 	a:hover {
-		background: var(--surface);
-		color: var(--ink);
+		background: var(--nav-hover-bg);
 	}
 
-	/* An accent-tinted selection, not a half-step of surface: on the sunken dark
-	   sidebar --surface-raised was all but invisible, so the active row read as no
-	   different from the rest. --accent-sunken carries the accent hue and stands out
-	   in both themes. */
+	/* Grey rather than the accent: where you are is not something to act on, and the
+	   colour is on the marks. A wash of the ink instead of a surface token, because
+	   on the dark sidebar --surface-raised was all but invisible. */
 	a.active {
-		background: var(--accent-sunken);
+		background: var(--nav-active-bg);
 		/* On a solid accent (Kul's amber menu item) the label goes dark via
-		   --nav-active-ink; on the tinted accent-sunken every other theme uses, it
-		   falls back to the reading ink. */
+		   --nav-active-ink; everywhere else it is the reading ink. */
 		color: var(--nav-active-ink, var(--ink));
 		font-weight: 600;
 	}
@@ -1691,10 +1736,12 @@
 	}
 
 	.dot {
-		width: 6px;
-		height: 6px;
+		width: 9px;
+		height: 9px;
+		/* Centred in the same column as the squares above. */
+		margin: 0 4.5px;
 		border-radius: var(--radius-full);
-		background: var(--line-strong);
+		background: var(--check-line);
 		flex: none;
 	}
 
@@ -1736,8 +1783,9 @@
 	}
 
 	.settings svg {
-		width: 15px;
-		height: 15px;
+		width: 16px;
+		height: 16px;
+		margin: 0 1px;
 		flex: none;
 		fill: none;
 		stroke: currentColor;
@@ -1764,7 +1812,7 @@
 	}
 
 	.user:hover {
-		background: var(--surface);
+		background: var(--nav-hover-bg);
 	}
 
 	/* Asking to confirm: the row goes to the danger tint and the name is replaced by

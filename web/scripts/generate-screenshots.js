@@ -67,7 +67,7 @@ const SHOTS = [
 	// The same project as a list, which is where sections read as bands rather than
 	// as columns — and the shape most people actually work in.
 	{ name: 'sections', path: (ids) => `/projekt/${ids.work}`, theme: 'dark', prepare: showList },
-	// By address rather than by clicking the first row: the drawer has to be over
+	// By address rather than by clicking the first row: the card has to be
 	// the one task that was given a description, sub-tasks, a file, a reminder and a
 	// conversation, or the picture shows an empty form and proves nothing.
 	{ name: 'detail', path: (ids) => `/opgave/${ids.detail}`, theme: 'dark' },
@@ -128,7 +128,7 @@ async function openMeetingNote(page) {
 
 async function showNoteSource(page) {
 	await openMeetingNote(page);
-	await page.getByRole('button', { name: 'Show as code' }).click();
+	await page.getByRole('button', { name: 'Show the source (Markdown)' }).click();
 	await page.waitForTimeout(600);
 }
 
@@ -203,6 +203,10 @@ try {
 	await page.getByLabel(/Adgangskode/).fill(USER.password);
 	await page.getByRole('button', { name: 'Opret konto' }).click();
 	await page.getByRole('navigation', { name: 'Main menu' }).waitFor();
+
+	// The question a new installation asks its administrator, once. Answered rather
+	// than photographed: it pushes every view down the page until somebody does.
+	await page.getByRole('button', { name: 'Turn it off' }).click();
 
 	console.log('seeding…');
 	const ids = await page.evaluate(seed, { colleague: COLLEAGUE.email, noteTitle: NOTE_TITLE });

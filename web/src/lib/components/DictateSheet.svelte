@@ -1,9 +1,12 @@
 <script>
 	/**
-	 * Tal en opgave ind.
+	 * Ny opgave på telefonen: skrevet eller talt.
 	 *
-	 * En stor rund knap i bunden af skærmen, inden for tommelfingerens rækkevidde.
-	 * Den åbner en skuffe med quick-add-feltet og sætter markøren i det, så
+	 * En bjælke i bunden af skærmen, inden for tommelfingerens rækkevidde, på de
+	 * sider, der har opgaver at lægge noget i. Overalt ellers kun mikrofonen, som
+	 * den altid har været: rund og for sig selv.
+	 *
+	 * Begge åbner en skuffe med quick-add-feltet og sætter markøren i det, så
 	 * tastaturet kommer frem — og så trykker man mikrofonen på tastaturet.
 	 *
 	 * VI LAVER INGEN TALEGENKENDELSE, og det er et valg frem for en mangel. iOS'
@@ -22,6 +25,8 @@
 	import { t } from '$lib/i18n.svelte.js';
 
 	let open = $state(false);
+	/** Åbnet med mikrofonen: så står der, hvor man trykker for at tale. */
+	let speaking = $state(false);
 	let box;
 	let sheet;
 
@@ -39,7 +44,8 @@
 	 * og `inert` ligeså. Det er grunden til, at den lukkede tilstand er gennemsigtig
 	 * og uden pointer-events frem for skjult.
 	 */
-	function start() {
+	function start(spoken) {
+		speaking = spoken;
 		// `inert` fjernes med hånden her, og det er ikke sjusk. Attributten sættes
 		// reaktivt af `inert={!open}` nedenfor, så den er der stadig i det øjeblik,
 		// klikket kører — Sveltes opdateringer er asynkrone. Og et inert element kan
@@ -72,17 +78,34 @@
 <!-- Knappen tegnes ikke i urd-ansigtet: der er ingen opgaver at lægge noget i.
      Og den er skjult over 820px i CSS frem for her, fordi en skærm, der skifter
      bredde, ikke skal kunne tabe et felt, der har fokus. -->
+{#snippet mic()}
+	<!-- En mikrofon, tegnet i samme streger som mærkerne: kapslen, bøjlen under
+	     den og foden. Navnet står i aria-label. -->
+	<svg viewBox="0 0 24 24" aria-hidden="true">
+		<rect x="9" y="2.5" width="6" height="11" rx="3" />
+		<path d="M5.5 11a6.5 6.5 0 0 0 13 0" />
+		<path d="M12 17.5V21" />
+	</svg>
+{/snippet}
+
 {#if !app.showsUrd}
-	<button class="fab" class:away={open} onclick={start} aria-label={t('task.speak')}>
-		<!-- En mikrofon, tegnet i samme streger som mærkerne: kapslen, bøjlen under
-		     den og foden. Ingen tekst i knappen — den er rund og tommelfingerstor,
-		     og navnet står i aria-label. -->
-		<svg viewBox="0 0 24 24" aria-hidden="true">
-			<rect x="9" y="2.5" width="6" height="11" rx="3" />
-			<path d="M5.5 11a6.5 6.5 0 0 0 13 0" />
-			<path d="M12 17.5V21" />
-		</svg>
-	</button>
+	{#if app.quickAddFields > 0}
+		<div class="bar" class:away={open}>
+			<button class="new" onclick={() => start(false)}>
+				<span class="plus" aria-hidden="true">
+					<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
+				</span>
+				{t('task.new')}
+			</button>
+			<button class="mic" onclick={() => start(true)} aria-label={t('task.speak')}>
+				{@render mic()}
+			</button>
+		</div>
+	{:else}
+		<button class="fab" class:away={open} onclick={() => start(true)} aria-label={t('task.speak')}>
+			{@render mic()}
+		</button>
+	{/if}
 {/if}
 
 <div
@@ -104,14 +127,86 @@
 	inert={!open}
 >
 	<div class="grab" aria-hidden="true"></div>
-	<p class="hint">{t('task.speakHint')}</p>
+	{#if speaking}<p class="hint">{t('task.speakHint')}</p>{/if}
 	<!-- `marked={false}`: den her må ikke være den, type-anywhere-genvejen finder.
 	     Se kommentaren ved `marked` i QuickAdd. -->
-	<QuickAdd bind:this={box} marked={false} label={t('task.speak')} onadded={close} />
+	<QuickAdd
+		bind:this={box}
+		marked={false}
+		projectId={app.quickAddProject}
+		label={t('task.speak')}
+		onadded={close}
+	/>
 	<button class="done" onclick={close}>{t('detail.close')}</button>
 </div>
 
 <style>
+	.bar {
+		position: fixed;
+		inset: auto 0 0 0;
+		/* Under the menu's shade, which is 40. */
+		z-index: 39;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		padding: var(--s1) max(var(--s3), env(safe-area-inset-right))
+			calc(var(--s1) + env(safe-area-inset-bottom)) max(var(--s3), env(safe-area-inset-left));
+		background: var(--ground);
+		border-top: 1px solid var(--line);
+		transition: opacity var(--fast) var(--ease-out);
+	}
+
+	.bar button {
+		min-height: 44px;
+		display: flex;
+		align-items: center;
+		gap: var(--s2);
+		padding: 0 var(--s1);
+	}
+
+	.bar .new {
+		color: var(--accent);
+		font-size: var(--text-lg);
+		font-weight: 600;
+	}
+
+	.bar .mic {
+		min-width: 44px;
+		justify-content: center;
+		color: var(--ink-muted);
+	}
+
+	.plus {
+		width: 24px;
+		height: 24px;
+		display: grid;
+		place-items: center;
+		border-radius: var(--radius-full);
+		background: var(--accent);
+		color: var(--accent-ink);
+	}
+
+	.bar svg {
+		width: 24px;
+		height: 24px;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 1.8;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+
+	.plus svg {
+		width: 14px;
+		height: 14px;
+		stroke-width: 3;
+	}
+
+	.bar.away {
+		opacity: 0;
+		pointer-events: none;
+	}
+
 	.fab {
 		position: fixed;
 		right: max(var(--s4), env(safe-area-inset-right));
@@ -226,6 +321,7 @@
 	/* En skrivebordsskærm har feltet fremme hele tiden og et tastatur at skrive
 	   på. Knappen er til tommelfingeren. */
 	@media (min-width: 821px) {
+		.bar,
 		.fab,
 		.scrim,
 		.sheet {
@@ -234,6 +330,7 @@
 	}
 
 	@media (prefers-reduced-motion: reduce) {
+		.bar,
 		.fab,
 		.scrim,
 		.sheet {

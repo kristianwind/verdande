@@ -17,6 +17,7 @@
 	import { app, projectName } from '$lib/stores.svelte.js';
 	import { colorVar } from '$lib/colors.js';
 	import TaskRow from '$lib/components/TaskRow.svelte';
+	import QuickAdd from '$lib/components/QuickAdd.svelte';
 	import { t } from '$lib/i18n.svelte.js';
 
 	const MODES = ['group', 'priority', 'date'];
@@ -73,7 +74,7 @@
 	// Read back out of the store, so a task closed from the drawer leaves at once,
 	// and one moved to another project lands under its new heading straight away:
 	// which heading a task belongs to is decided here, not by the response.
-	let open = $derived(app.tasks.filter((task) => !task.completed && !task.parent_id));
+	let open = $derived(app.tasks.filter((task) => !app.placed(task).completed && !task.parent_id));
 
 	// --- grouped by where the task lives ---------------------------------------------
 
@@ -88,8 +89,9 @@
 	let byPlace = $derived.by(() => {
 		const tasksIn = new Map();
 		for (const task of open) {
-			if (!tasksIn.has(task.project_id)) tasksIn.set(task.project_id, []);
-			tasksIn.get(task.project_id).push(task);
+			const { project_id: home } = app.placed(task);
+			if (!tasksIn.has(home)) tasksIn.set(home, []);
+			tasksIn.get(home).push(task);
 		}
 
 		const withTasks = (projects) =>
@@ -158,7 +160,7 @@
 				key: `p${p}`,
 				name: p === 4 ? t('task.noPriority') : t('task.priority', { n: p }),
 				priority: p,
-				tasks: open.filter((task) => (task.priority || 4) === p)
+				tasks: open.filter((task) => (app.placed(task).priority || 4) === p)
 			}))
 			.filter((s) => s.tasks.length)
 	);
@@ -190,15 +192,10 @@
 				key: b.key,
 				name: b.name,
 				priority: 0,
-				tasks: open.filter((task) => b.test(task.due_date))
+				tasks: open.filter((task) => b.test(app.placed(task).due_date))
 			}))
 			.filter((b) => b.tasks.length);
 	});
-
-	/** For the priority and date views, where the rows come from everywhere. */
-	function where(task) {
-		return projectName(app.projectById(task.project_id));
-	}
 </script>
 
 <svelte:head><title>{t('view.all')} — {app.productSlug}</title></svelte:head>
@@ -217,6 +214,8 @@
 			{/each}
 		</div>
 	</header>
+
+	<QuickAdd />
 
 	{#if truncated}
 		<!-- Said, not hidden: a list that quietly stops is a list that lies about
@@ -273,7 +272,7 @@
 								<span class="count">{entry.tasks.length}</span>
 							</a>
 						{/if}
-						<div class:nested={!section.flat}>
+						<div>
 							{#each entry.tasks as task (task.id)}
 								<TaskRow {task} />
 							{/each}
@@ -298,7 +297,7 @@
 						<!-- Outside its project a row has to say where it lives: "ring til
 						     Jens" under Prioritet 1 means nothing until it says which of
 						     five projects. -->
-						<TaskRow {task} place={where(task)} />
+						<TaskRow {task} place />
 					{/each}
 				{/if}
 			</section>
@@ -388,11 +387,11 @@
 		align-items: center;
 		gap: var(--s2);
 		font-size: var(--text-sm);
-		font-weight: 560;
-		color: var(--ink-muted);
-		padding: 0 var(--s2) var(--s2) 0;
+		font-weight: 600;
+		letter-spacing: 0;
+		padding: 0 var(--s2) 2px 0;
 		border-bottom: 1px solid var(--line);
-		margin-bottom: var(--s2);
+		margin-bottom: var(--s1);
 	}
 
 	.fold {
@@ -446,6 +445,8 @@
 	.dot.small {
 		width: 8px;
 		height: 8px;
+		/* As wide as the checkbox below it, so the two share a centre line. */
+		margin: 0 calc((var(--check-size) - 8px) / 2 + 1px) 0 calc((var(--check-size) - 8px) / 2);
 	}
 
 	/* The project is a sub-heading, and a link: the place to go when the list
@@ -453,7 +454,7 @@
 	.project {
 		display: flex;
 		align-items: center;
-		gap: var(--s2);
+		gap: calc(var(--s3) - 1px);
 		margin-top: var(--s3);
 		padding: var(--s1) var(--s2);
 		border-radius: var(--radius);
@@ -465,10 +466,6 @@
 
 	.project:hover {
 		background: var(--surface);
-	}
-
-	.nested {
-		padding-left: var(--s3);
 	}
 
 	.flag {

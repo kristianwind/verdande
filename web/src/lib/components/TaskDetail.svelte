@@ -2,9 +2,14 @@
 	/**
 	 * One task, opened.
 	 *
-	 * A drawer rather than a page: the list you came from stays visible behind it,
-	 * so ticking a sub-task off and closing lands you back where you were rather
-	 * than at the top of a re-fetched list.
+	 * In its own row when there is one (`inline`), so the list stays where it was
+	 * and the task is simply more of itself. Opened from somewhere with no row — a
+	 * card on a board, the calendar, a search — it is a panel at the side, and on a
+	 * phone the whole screen. The contents are the same in all three.
+	 *
+	 * What a task *has* is shown; what it could have is a row of small icons. A form
+	 * with fourteen labelled fields, thirteen of them empty, made opening "køb mælk"
+	 * look like filling in an application.
 	 *
 	 * Text fields save on blur, not on every keystroke. A PATCH per character would
 	 * be forty requests for one sentence, and the last one to arrive is not
@@ -17,7 +22,81 @@
 	import { REPEATS, reminderOffsetLabel, repeatLabel, shortDate } from '$lib/when.js';
 	import { readList } from '$lib/pastelist.js';
 
-	let { task, onclose } = $props();
+	import { colorVar } from '$lib/colors.js';
+
+	let { task, onclose, oncomplete = undefined, inline = false } = $props();
+
+	/** The parts opened by their icon. One with something in it shows by itself. */
+	let shown = $state({});
+
+	let card;
+
+	/**
+	 * Closes, keeping what was being typed.
+	 *
+	 * The fields save when they lose focus, and Escape used to take the panel away
+	 * without that ever happening — so the last thing written was the one thing
+	 * lost. Leaving the field first makes every way out the same way out.
+	 */
+	function close() {
+		if (card?.contains(document.activeElement)) document.activeElement.blur();
+		onclose?.();
+	}
+
+	function complete() {
+		if (card?.contains(document.activeElement)) document.activeElement.blur();
+		if (oncomplete) return oncomplete();
+		if (task.completed) app.reopen(task.id);
+		else app.complete(task.id);
+		onclose?.();
+	}
+
+	/**
+	 * A click anywhere else puts the card away.
+	 *
+	 * Both ends of the press have to be outside. Selecting text in the title and
+	 * letting go past the edge is a click on whatever contains the two ends, and
+	 * the card would close on somebody who was only marking a word.
+	 *
+	 * Caught on the way down, before anything inside has answered it: a × that
+	 * removes its own row is no longer in the card by the time the click has
+	 * finished travelling, and would read as a click outside.
+	 */
+	let pressedInside = false;
+
+	$effect(() => {
+		if (!inline) return;
+		const down = (event) => (pressedInside = card?.contains(event.target) ?? false);
+		const click = (event) => {
+			if (!pressedInside && !card?.contains(event.target)) close();
+			pressedInside = false;
+		};
+		window.addEventListener('pointerdown', down, true);
+		window.addEventListener('click', click, true);
+		return () => {
+			window.removeEventListener('pointerdown', down, true);
+			window.removeEventListener('click', click, true);
+		};
+	});
+
+	/**
+	 * Keeps a card opened near the bottom in sight while it fills up: the
+	 * description, subtasks and comments arrive after it has unfolded, and each one
+	 * pushes its lower edge further down. It lets go at the first thing the reader
+	 * does, because from then on where the page stands is their business.
+	 */
+	$effect(() => {
+		if (!inline || !card) return;
+		const follow = new ResizeObserver(() => card?.scrollIntoView({ block: 'nearest' }));
+		const stop = () => follow.disconnect();
+		const hands = ['wheel', 'pointerdown', 'keydown', 'touchstart'];
+		follow.observe(card);
+		for (const h of hands) window.addEventListener(h, stop, { capture: true, passive: true });
+		return () => {
+			stop();
+			for (const h of hands) window.removeEventListener(h, stop, { capture: true });
+		};
+	});
 
 	let content = $state('');
 	let description = $state('');
@@ -95,6 +174,7 @@
 	$effect(() => {
 		if (!task || seededId === task.id) return;
 		seededId = task.id;
+		shown = {};
 
 		content = task.content;
 		description = task.description ?? '';
@@ -155,9 +235,9 @@
 	 * It threw `Cannot read properties of null` and stopped the page. Nothing to
 	 * save is not an error; it is the ordinary end of an edit nobody made.
 	 */
-	async function save(patch) {
-		if (!task) return;
-		await app.update(task.id, patch);
+	async function save(patch, target = task) {
+		if (!target) return;
+		await app.update(target.id, patch);
 	}
 
 	/**
@@ -179,7 +259,7 @@
 	 * vokse, for scrollHeight på et felt, der allerede er for højt, er dets egen
 	 * højde.
 	 */
-	function grow(node) {
+	function grow(node, _value) {
 		const fit = () => {
 			node.style.height = 'auto';
 			node.style.height = `${node.scrollHeight}px`;
@@ -191,6 +271,9 @@
 		const watch = new ResizeObserver(fit);
 		watch.observe(node);
 		return {
+			// Og når teksten skiftes af programmet: titlen bliver kortere, når datoen
+			// er læst ud af den, uden at nogen har skrevet i feltet.
+			update: () => queueMicrotask(fit),
 			destroy() {
 				node.removeEventListener('input', fit);
 				watch.disconnect();
@@ -199,10 +282,13 @@
 	}
 
 	async function saveContent() {
-		if (!task) return;
+		// Held on to: reading the sentence is a round trip, and by the time it comes
+		// back the card may be closed. The words were written on this task.
+		const target = task;
+		if (!target) return;
 		const trimmed = content.trim();
-		if (!trimmed || trimmed === task.content) {
-			content = task.content;
+		if (!trimmed || trimmed === target.content) {
+			content = target.content;
 			return;
 		}
 
@@ -242,7 +328,7 @@
 				took.push(repeatLabel(parsed.recurrence_rule, parsed.recurrence_text));
 			}
 			if (parsed.labels?.length) {
-				patch.labels = [...new Set([...(task.labels ?? []), ...parsed.labels])];
+				patch.labels = [...new Set([...(target.labels ?? []), ...parsed.labels])];
 				took.push(parsed.labels.map((l) => `@${l}`).join(' '));
 			}
 			if (parsed.project) {
@@ -255,10 +341,10 @@
 					app.toast(
 						t('task.unknownProject', {
 							name: parsed.project,
-							where: projectName(app.projectById(task.project_id))
+							where: projectName(app.projectById(target.project_id))
 						})
 					);
-				} else if (found.id !== task.project_id && !task.parent_id) {
+				} else if (found.id !== target.project_id && !target.parent_id) {
 					patch.project_id = found.id;
 					took.push(`#${found.name}`);
 				}
@@ -269,7 +355,7 @@
 			} else if (parsed.reminder_offset_min !== undefined && parsed.reminder_offset_min !== null) {
 				// En forskydning regnes fra klokkeslættet. Uden et ville rækken aldrig
 				// ringe, og intet bagefter ville afsløre det.
-				if (patch.due_time || task.due_datetime) {
+				if (patch.due_time || target.due_datetime) {
 					reminder = { offset_min: parsed.reminder_offset_min };
 				} else {
 					app.toast(t('task.alarmNeedsATime'));
@@ -282,7 +368,7 @@
 		// der blev skrevet, skal være den, og ikke stå oven på standarden.
 		if (reminder) {
 			try {
-				const created = await api.createReminder(task.id, reminder);
+				const created = await api.createReminder(target.id, reminder);
 				reminders = [...reminders, created];
 				took.push(
 					reminder.offset_min !== undefined
@@ -294,7 +380,8 @@
 			}
 		}
 
-		await save(patch);
+		await save(patch, target);
+		if (seededId !== target.id) return;
 
 		// The fields are seeded once per task so a save cannot overwrite what
 		// somebody is typing. That rule has to bend exactly here: this save
@@ -541,7 +628,8 @@
 	}
 
 	function onkeydown(event) {
-		if (event.key === 'Escape') onclose?.();
+		if (event.key !== 'Escape' || event.defaultPrevented) return;
+		close();
 	}
 
 	const kb = (bytes) =>
@@ -556,24 +644,97 @@
 			hour: '2-digit',
 			minute: '2-digit'
 		});
+
+	/**
+	 * Takes the cursor when its icon asked for the field — and not when the field is
+	 * only there because the task has something in it, which would steal the title's.
+	 */
+	function focusIf(node, asked) {
+		if (asked) focusOnMount(node);
+		return { update: (now) => now && focusOnMount(node) };
+	}
+
+	/** Opens or folds one of the parts behind an icon, and puts the cursor in it. */
+	function toggle(part) {
+		shown = { ...shown, [part]: !shown[part] };
+		// A card near the bottom grows past the edge; what was asked for has to be seen.
+		if (inline) requestAnimationFrame(() => card?.scrollIntoView({ block: 'nearest' }));
+	}
+
+	let project = $derived(app.projectById(projectId));
+	let member = $derived(members.find((m) => m.user_id === assignee));
+
+	/** The date the way a person says it, with the time on the end when there is one. */
+	let dueText = $derived.by(() => {
+		if (!dueDate) return '';
+		const day = new Date(dueDate + 'T00:00:00');
+		const days = Math.round((day - new Date(new Date().toDateString())) / 86400000);
+		const said =
+			days === 0
+				? t('task.today')
+				: days === 1
+					? t('task.tomorrow')
+					: days === -1
+						? t('task.yesterday')
+						: day.toLocaleDateString(tag(), { weekday: 'short', day: 'numeric', month: 'short' });
+		return dueTime ? `${said} ${dueTime}` : said;
+	});
+	let late = $derived(
+		!!dueDate && new Date(dueDate + 'T00:00:00') < new Date(new Date().toDateString())
+	);
+
+	let repeatText = $derived.by(() => {
+		if (!recurrence) return '';
+		const known = REPEATS.find((o) => o.rule === recurrence);
+		return known ? t(known.label) : (task?.recurrence_text ?? t('detail.asWritten'));
+	});
 </script>
 
 <svelte:window {onkeydown} />
 
-<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-<div class="scrim" onclick={onclose} role="presentation"></div>
+{#if !inline}
+	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+	<div class="scrim" onclick={close} role="presentation"></div>
+{/if}
 
-<aside class="drawer" aria-label={t('detail.task')}>
-	<header>
-		<button class="close" onclick={onclose} aria-label={t('detail.close')}>
-			<svg viewBox="0 0 24 24" aria-hidden="true">
-				<path d="M6 6l12 12M18 6L6 18" />
-			</svg>
-		</button>
-	</header>
+<!-- A control the browser already does well, wearing the chip's clothes: the real
+     <select> lies transparent over it, so the menu, the keyboard and the phone's
+     own wheel all still work, and the label is on the thing that is operated. -->
+{#snippet pick(icon, text, control, mark)}
+	<span class="chip pick" class:bare={!text}>
+		{#if mark}{@render mark()}{:else}
+			<svg viewBox="0 0 24 24" aria-hidden="true">{@render icon()}</svg>
+		{/if}
+		{#if text}<span class="said-text">{text}</span>{/if}
+		{@render control()}
+	</span>
+{/snippet}
+
+<aside
+	class:card={inline}
+	class:drawer={!inline}
+	aria-label={t('detail.task')}
+	bind:this={card}
+	data-priority={priority}
+>
+	<button class="close" onclick={close} aria-label={t('detail.close')}>
+		<svg viewBox="0 0 24 24" aria-hidden="true">
+			<path d="M6 6l12 12M18 6L6 18" />
+		</svg>
+	</button>
 
 	<div class="scroll">
-		<div class="field">
+		<div class="head">
+			<button
+				class="check main"
+				class:checked={task.completed}
+				onclick={complete}
+				aria-label={task.completed ? t('detail.reopen') : t('task.complete')}
+			>
+				<svg viewBox="0 0 24 24" aria-hidden="true">
+					<path d="M6 12.5l4 4 8-8.5" />
+				</svg>
+			</button>
 			<!-- Et felt frem for en linje. En opgavetitel er tit længere end en telefon
 			     er bred — "tado°: Your Smart Thermostat needs new batteries" er en
 			     almindelig en — og et <input> kan ikke ombryde: det ruller, og så står
@@ -582,7 +743,7 @@
 				class="title"
 				rows="1"
 				use:focusOnMount
-				use:grow
+				use:grow={content}
 				bind:value={content}
 				onblur={saveContent}
 				onkeydown={(e) => {
@@ -597,154 +758,20 @@
 			></textarea>
 		</div>
 
-		<div class="field">
-			<label for="description">{t('detail.description')}</label>
+		<div class="rest">
 			<textarea
 				id="description"
-				rows="4"
+				class="description"
+				rows="1"
+				use:grow={description}
 				bind:value={description}
 				onblur={saveDescription}
+				aria-label={t('detail.description')}
 				placeholder={t('detail.descriptionPlaceholder')}
 			></textarea>
-		</div>
 
-		<div class="grid">
-			<div class="field">
-				<label for="priority">{t('detail.priority')}</label>
-				<select
-					id="priority"
-					bind:value={priority}
-					onchange={() => save({ priority: Number(priority) })}
-				>
-					<option value={1}>{t('detail.p1')}</option>
-					<option value={2}>P2</option>
-					<option value={3}>P3</option>
-					<option value={4}>{t('detail.none')}</option>
-				</select>
-			</div>
-
-			<!--
-				Dato og klokkeslæt gemmes sammen, altid.
-
-				Serveren læser de to felter som ét: kommer datoen uden en tid, *ryddes*
-				tiden. Så et gem af datoen alene tog klokkeslættet med sig — man rettede
-				dagen og mistede timen, uden at noget sagde det.
-
-				Tiden er tom, indtil nogen sætter den. En opgave uden klokkeslæt er det
-				almindelige, og et felt, der åbner på 00:00, er et felt, der påstår, at
-				noget skal ske ved midnat.
-			-->
-			<div class="field">
-				<label for="due">{t('detail.due')}</label>
-				<div class="due">
-					<input
-						id="due"
-						type="date"
-						bind:value={dueDate}
-						onchange={() => save({ due_date: dueDate, due_time: dueTime })}
-					/>
-					<input
-						type="time"
-						aria-label={t('detail.dueTime')}
-						bind:value={dueTime}
-						disabled={!dueDate}
-						onchange={() => save({ due_date: dueDate, due_time: dueTime })}
-					/>
-					<!-- Length in minutes, and only with a time to hang it on: a duration
-					     without a start is a length of nothing, and the calendar has
-					     nowhere to draw it. Empty clears it. -->
-					<input
-						type="number"
-						class="dur"
-						min="0"
-						step="15"
-						aria-label={t('detail.duration')}
-						placeholder={t('detail.durationShort')}
-						bind:value={duration}
-						disabled={!dueTime}
-						onchange={() =>
-							save({ duration_min: duration === '' ? 0 : Math.max(0, Math.round(Number(duration))) })}
-					/>
-				</div>
-			</div>
-		</div>
-
-		<!-- Snooze: park it out of the way until a moment, without touching when it is
-		     due. While snoozed the row greys and sinks to the bottom of its list. -->
-		<div class="field">
-			<span class="field-label">{t('detail.snooze')}</span>
-			{#if snoozed}
-				<div class="snoozed-now">
-					<span>{t('task.snoozedUntil', { when: snoozedText })}</span>
-					<button class="snooze-btn" onclick={() => snoozeTo('')}>{t('detail.wake')}</button>
-				</div>
-			{:else}
-				<div class="snooze-row">
-					<button class="snooze-btn" onclick={() => snoozeTo(thisEvening())}>{t('detail.thisEvening')}</button>
-					<button class="snooze-btn" onclick={() => snoozeTo(tomorrowMorning())}>{t('detail.tomorrow')}</button>
-					<button class="snooze-btn" onclick={() => snoozeTo(nextWeek())}>{t('detail.nextWeek')}</button>
-					<input
-						type="datetime-local"
-						class="snooze-custom"
-						aria-label={t('detail.snoozeCustom')}
-						bind:value={snoozeCustom}
-						onchange={() => snoozeCustom && snoozeTo(new Date(snoozeCustom).toISOString())}
-					/>
-				</div>
-			{/if}
-		</div>
-
-		<div class="field">
-			<label for="labels">{t('detail.labels')}</label>
-			<input
-				id="labels"
-				bind:value={labels}
-				onblur={saveLabels}
-				placeholder={t('detail.labelsPlaceholder')}
-			/>
-		</div>
-
-		<div class="grid">
-			<div class="field">
-				<label for="project">{t('detail.project')}</label>
-				<select id="project" bind:value={projectId} onchange={saveProject}>
-					{#each app.projects as project (project.id)}
-						<option value={project.id}>{projectName(project)}</option>
-					{/each}
-				</select>
-			</div>
-
-			<div class="field">
-				<label for="repeat">{t('detail.repeats')}</label>
-				<select id="repeat" bind:value={recurrence} onchange={saveRecurrence}>
-					{#each REPEATS as option (option.rule)}
-						<option value={option.rule}>{t(option.label)}</option>
-					{/each}
-					<!-- A rule typed as "hver anden tirsdag" has no entry in the list;
-					     showing it rather than snapping to the nearest preset is the
-					     difference between a menu and a menu that quietly edits. -->
-					{#if recurrence && !REPEATS.some((o) => o.rule === recurrence)}
-						<option value={recurrence}>{task.recurrence_text ?? t('detail.asWritten')}</option>
-					{/if}
-				</select>
-			</div>
-		</div>
-
-		{#if members.length > 1}
-			<div class="field">
-				<label for="assignee">{t('detail.assignee')}</label>
-				<select id="assignee" bind:value={assignee} onchange={saveAssignee}>
-					<option value="">{t('detail.none')}</option>
-					{#each members as member (member.user_id)}
-						<option value={member.user_id}>{member.name}</option>
-					{/each}
-				</select>
-			</div>
-		{/if}
-
-		<section>
-			<h3>{t('detail.subtasks')}</h3>
-
+			{#if subtasks.length || pastedSubtasks.length || shown.subtasks}
+				<section aria-label={t('detail.subtasks')}>
 			{#each subtasks as subtask (subtask.id)}
 				<div class="subtask" class:done={subtask.completed}>
 					<button
@@ -768,6 +795,7 @@
 				<input
 					bind:value={newSubtask}
 					onpaste={onPasteSubtasks}
+					use:focusIf={shown.subtasks}
 					placeholder={t('detail.addSubtask')}
 					aria-label={t('detail.newSubtask')}
 				/>
@@ -790,11 +818,11 @@
 					</div>
 				</div>
 			{/if}
-		</section>
+				</section>
+			{/if}
 
-		<section>
-			<h3>{t('detail.files')}</h3>
-
+			{#if attachments.length}
+				<section aria-label={t('detail.files')}>
 			{#each attachments as attachment (attachment.id)}
 				<div class="file">
 					<!-- Always a download, never rendered inline: an uploaded SVG shown
@@ -807,15 +835,11 @@
 				</div>
 			{/each}
 
-			<label class="upload">
-				<input type="file" onchange={upload} disabled={uploading} />
-				<span>{uploading ? t('detail.uploading') : t('detail.attachFile')}</span>
-			</label>
-		</section>
+				</section>
+			{/if}
 
-		<section>
-			<h3>{t('detail.reminders')}</h3>
-
+			{#if reminders.length || shown.reminders}
+				<section aria-label={t('detail.reminders')}>
 			{#each reminders as reminder (reminder.id)}
 				<div class="reminder">
 					<span>{reminder.remind_at
@@ -836,7 +860,8 @@
 				/>
 				<button class="add" type="submit">{t('detail.add')}</button>
 			</form>
-		</section>
+				</section>
+			{/if}
 
 		<!-- What has been written about this task.
 		     The other direction of the same link: a note that mentions a task shows
@@ -854,9 +879,8 @@
 			</section>
 		{/if}
 
-		<section>
-			<h3>{t('detail.comments')}</h3>
-
+			{#if comments.length || shown.comments}
+				<section aria-label={t('detail.comments')}>
 			{#each comments as comment (comment.id)}
 				<article class="comment">
 					<span class="avatar" style="background: {comment.user_color}">
@@ -886,12 +910,242 @@
 				<textarea
 					rows="2"
 					bind:value={newComment}
+					use:focusIf={shown.comments}
 					placeholder={t('detail.writeComment')}
 					aria-label={t('detail.newComment')}
 				></textarea>
 				<button class="add" type="submit" disabled={posting}>{t('detail.post')}</button>
 			</form>
-		</section>
+				</section>
+			{/if}
+
+			<div class="tools">
+				<button
+					class="chip"
+					class:bare={!dueText}
+					class:late
+					aria-expanded={!!shown.when}
+					aria-label={dueText ? `${t('detail.setDate')}: ${dueText}` : t('detail.setDate')}
+					title={t('detail.setDate')}
+					onclick={() => toggle('when')}
+				>
+					<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2" /><path d="M4 10h16M9 3v4M15 3v4" /></svg>
+					{#if dueText}<span class="said-text">{dueText}</span>{/if}
+				</button>
+
+				{#if snoozed}
+					<button class="chip" onclick={() => toggle('when')}>
+						<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 6h10l-10 12h10" /></svg>
+						<span class="said-text">{t('task.snoozedUntil', { when: snoozedText })}</span>
+					</button>
+				{/if}
+
+				{#snippet flagIcon()}<path d="M6 21V4M6 5h11l-2 4 2 4H6" />{/snippet}
+				{#snippet priorityControl()}
+					<select
+						id="priority"
+						aria-label={t('detail.priority')}
+						title={t('detail.priority')}
+						bind:value={priority}
+						onchange={() => save({ priority: Number(priority) })}
+					>
+						<option value={1}>{t('detail.p1')}</option>
+						<option value={2}>P2</option>
+						<option value={3}>P3</option>
+						<option value={4}>{t('detail.none')}</option>
+					</select>
+				{/snippet}
+				{@render pick(flagIcon, priority < 4 ? `P${priority}` : '', priorityControl)}
+
+				{#snippet repeatIcon()}<path d="M17 2l4 4-4 4" /><path d="M3 11V9a4 4 0 014-4h14" /><path d="M7 22l-4-4 4-4" /><path d="M21 13v2a4 4 0 01-4 4H3" />{/snippet}
+				{#snippet repeatControl()}
+					<select
+						id="repeat"
+						aria-label={t('detail.repeats')}
+						title={t('detail.repeats')}
+						bind:value={recurrence}
+						onchange={saveRecurrence}
+					>
+						{#each REPEATS as option (option.rule)}
+							<option value={option.rule}>{t(option.label)}</option>
+						{/each}
+						<!-- A rule typed as "hver anden tirsdag" has no entry in the list;
+						     showing it rather than snapping to the nearest preset is the
+						     difference between a menu and a menu that quietly edits. -->
+						{#if recurrence && !REPEATS.some((o) => o.rule === recurrence)}
+							<option value={recurrence}>{task.recurrence_text ?? t('detail.asWritten')}</option>
+						{/if}
+					</select>
+				{/snippet}
+				{@render pick(repeatIcon, repeatText, repeatControl)}
+
+				<button
+					class="chip"
+					class:bare={!labels.trim()}
+					aria-expanded={!!shown.labels}
+					aria-label={labels.trim() ? `${t('detail.addLabels')}: ${labels}` : t('detail.addLabels')}
+					title={t('detail.addLabels')}
+					onclick={() => toggle('labels')}
+				>
+					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3h8v8l-9 9-8-8z" /><circle cx="16" cy="7.5" r="1" /></svg>
+					{#if labels.trim()}<span class="said-text">{labels}</span>{/if}
+				</button>
+
+				{#if members.length > 1}
+					{#snippet personIcon()}<circle cx="12" cy="8" r="3.5" /><path d="M5 20c0-4 3-6 7-6s7 2 7 6" />{/snippet}
+					{#snippet assigneeControl()}
+						<select
+							id="assignee"
+							aria-label={t('detail.assignee')}
+							title={t('detail.assignee')}
+							bind:value={assignee}
+							onchange={saveAssignee}
+						>
+							<option value="">{t('detail.none')}</option>
+							{#each members as member (member.user_id)}
+								<option value={member.user_id}>{member.name}</option>
+							{/each}
+						</select>
+					{/snippet}
+					{@render pick(personIcon, member?.name ?? '', assigneeControl)}
+				{/if}
+
+				<button
+					class="chip bare"
+					aria-expanded={!!shown.subtasks}
+					aria-label={t('detail.addSubtaskTool')}
+					title={t('detail.addSubtaskTool')}
+					onclick={() => toggle('subtasks')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 6h10M10 12h10M10 18h10" /><path d="M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2" /></svg></button
+				>
+				<button
+					class="chip bare"
+					aria-expanded={!!shown.reminders}
+					aria-label={t('detail.remind')}
+					title={t('detail.remind')}
+					onclick={() => toggle('reminders')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0112 0v5l1.5 2h-15z" /><path d="M10 21h4" /></svg></button
+				>
+
+				<label class="chip bare upload" title={t('detail.attachFile')}>
+					<input type="file" onchange={upload} disabled={uploading} aria-label={t('detail.attachFile')} />
+					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.4 11l-9.2 9.2a6 6 0 01-8.5-8.5l9.2-9.2a4 4 0 015.7 5.7l-9.2 9.2a2 2 0 01-2.9-2.9l8.5-8.4" /></svg>
+					{#if uploading}<span class="said-text">{t('detail.uploading')}</span>{/if}
+				</label>
+				<button
+					class="chip bare"
+					aria-expanded={!!shown.comments}
+					aria-label={t('detail.addComment')}
+					title={t('detail.addComment')}
+					onclick={() => toggle('comments')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H10l-4 4v-4H4z" /></svg></button
+				>
+
+				{#snippet projectControl()}
+					<select
+						id="project"
+						aria-label={t('detail.project')}
+						title={t('detail.project')}
+						bind:value={projectId}
+						onchange={saveProject}
+					>
+						{#each app.projects as project (project.id)}
+							<option value={project.id}>{projectName(project)}</option>
+						{/each}
+					</select>
+				{/snippet}
+				{#snippet projectDot()}
+					<span class="dot" style="background: {colorVar(project?.color)}" aria-hidden="true"></span>
+				{/snippet}
+				<span class="where">
+					{@render pick(null, projectName(project), projectControl, projectDot)}
+				</span>
+			</div>
+
+			{#if shown.when}
+				<div class="panel">
+					<!--
+						Dato og klokkeslæt gemmes sammen, altid.
+
+						Serveren læser de to felter som ét: kommer datoen uden en tid, *ryddes*
+						tiden. Så et gem af datoen alene tog klokkeslættet med sig — man rettede
+						dagen og mistede timen, uden at noget sagde det.
+
+						Tiden er tom, indtil nogen sætter den. En opgave uden klokkeslæt er det
+						almindelige, og et felt, der åbner på 00:00, er et felt, der påstår, at
+						noget skal ske ved midnat.
+					-->
+					<div class="field">
+						<label for="due">{t('detail.due')}</label>
+						<div class="due">
+							<input
+								id="due"
+								type="date"
+								bind:value={dueDate}
+								onchange={() => save({ due_date: dueDate, due_time: dueTime })}
+							/>
+							<input
+								type="time"
+								aria-label={t('detail.dueTime')}
+								bind:value={dueTime}
+								disabled={!dueDate}
+								onchange={() => save({ due_date: dueDate, due_time: dueTime })}
+							/>
+							<!-- Length in minutes, and only with a time to hang it on: a duration
+							     without a start is a length of nothing, and the calendar has
+							     nowhere to draw it. Empty clears it. -->
+							<input
+								type="number"
+								class="dur"
+								min="0"
+								step="15"
+								aria-label={t('detail.duration')}
+								placeholder={t('detail.durationShort')}
+								bind:value={duration}
+								disabled={!dueTime}
+								onchange={() =>
+									save({ duration_min: duration === '' ? 0 : Math.max(0, Math.round(Number(duration))) })}
+							/>
+						</div>
+					</div>
+
+					<!-- Snooze: park it out of the way until a moment, without touching when it is
+					     due. While snoozed the row greys and sinks to the bottom of its list. -->
+					<div class="field">
+						<span class="field-label">{t('detail.snooze')}</span>
+						{#if snoozed}
+							<div class="snoozed-now">
+								<span>{t('task.snoozedUntil', { when: snoozedText })}</span>
+								<button class="snooze-btn" onclick={() => snoozeTo('')}>{t('detail.wake')}</button>
+							</div>
+						{:else}
+							<div class="snooze-row">
+								<button class="snooze-btn" onclick={() => snoozeTo(thisEvening())}>{t('detail.thisEvening')}</button>
+								<button class="snooze-btn" onclick={() => snoozeTo(tomorrowMorning())}>{t('detail.tomorrow')}</button>
+								<button class="snooze-btn" onclick={() => snoozeTo(nextWeek())}>{t('detail.nextWeek')}</button>
+								<input
+									type="datetime-local"
+									class="snooze-custom"
+									aria-label={t('detail.snoozeCustom')}
+									bind:value={snoozeCustom}
+									onchange={() => snoozeCustom && snoozeTo(new Date(snoozeCustom).toISOString())}
+								/>
+							</div>
+						{/if}
+					</div>
+				</div>
+			{/if}
+
+			{#if shown.labels}
+				<div class="panel">
+					<input
+						id="labels"
+						aria-label={t('detail.labels')}
+						use:focusOnMount
+						bind:value={labels}
+						onblur={saveLabels}
+						placeholder={t('detail.labelsPlaceholder')}
+					/>
+				</div>
+			{/if}
+		</div>
 	</div>
 </aside>
 
@@ -933,17 +1187,25 @@
 		cursor: pointer;
 	}
 
+	/* A caption inside the card, not a heading of its own. */
+	.linked-notes h3 {
+		margin: 0;
+		font-size: var(--text-sm);
+		font-weight: 500;
+		color: var(--ink-muted);
+	}
+
 	.linked-note {
 		display: block;
 		padding: var(--s2);
+		margin-inline: calc(-1 * var(--s2));
 		border-radius: var(--radius);
-		color: var(--ink-muted);
+		color: var(--ink);
 		text-decoration: none;
 	}
 
 	.linked-note:hover {
-		background: var(--surface);
-		color: var(--ink);
+		background: var(--nav-hover-bg);
 	}
 
 	.linked-note strong {
@@ -956,6 +1218,26 @@
 		inset: 0;
 		background: rgb(0 0 0 / 0.4);
 		z-index: 70;
+	}
+
+	/* The row, grown. Same ground as the page and a shadow rather than a border:
+	   it is the list's own row lifted up, not a box put on top of it. */
+	.card {
+		position: relative;
+		background: var(--surface-raised);
+		border: 1px solid var(--line);
+		border-radius: var(--radius-lg);
+		box-shadow: var(--shadow-card);
+		/* Scrolled into sight, it stops a little short of the edge. */
+		scroll-margin-block: var(--s4);
+		animation: unfold var(--medium) var(--ease-out);
+	}
+
+	@keyframes unfold {
+		from {
+			opacity: 0.4;
+			transform: translateY(-3px);
+		}
 	}
 
 	.drawer {
@@ -983,21 +1265,22 @@
 		}
 	}
 
-	header {
-		display: flex;
-		justify-content: flex-end;
-		padding: var(--s3) var(--s4);
-		border-bottom: 1px solid var(--line);
-		flex: none;
-	}
-
 	.close {
+		position: absolute;
+		top: 9px;
+		right: var(--s3);
+		z-index: 1;
 		width: 28px;
 		height: 28px;
 		display: grid;
 		place-items: center;
 		border-radius: var(--radius);
-		color: var(--ink-muted);
+		color: var(--ink-faint);
+	}
+
+	/* Clear of the notch: there is no bar above it to take that room. */
+	.drawer .close {
+		top: calc(var(--s3) + env(safe-area-inset-top));
 	}
 
 	.close:hover {
@@ -1023,11 +1306,142 @@
 		   with it. */
 		overflow-x: hidden;
 		overscroll-behavior: contain;
-		padding: var(--s4) var(--s4) var(--s8);
+		padding: calc(var(--s4) + env(safe-area-inset-top)) var(--s4)
+			max(var(--s8), env(safe-area-inset-bottom));
 		display: flex;
 		flex-direction: column;
-		gap: var(--s4);
-		padding-bottom: max(var(--s8), env(safe-area-inset-bottom));
+		gap: var(--s2);
+	}
+
+	.card .scroll {
+		padding: var(--s3) var(--s3) var(--s3) var(--s2);
+		overflow: visible;
+	}
+
+	/* The box and the title sit exactly where the row had them, so opening moves
+	   nothing the eye was resting on. */
+	.head {
+		display: flex;
+		align-items: flex-start;
+		gap: var(--s3);
+		padding-right: var(--s6);
+	}
+
+	/* Everything else hangs from the title's left edge. */
+	.rest {
+		display: flex;
+		flex-direction: column;
+		gap: var(--s3);
+		padding-left: calc(var(--check-size) + var(--s3));
+		min-width: 0;
+	}
+
+	/* --- chips ------------------------------------------------------------------- */
+
+	.tools {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--s1);
+		margin-top: var(--s1);
+	}
+
+	.where {
+		margin-left: auto;
+		min-width: 0;
+		display: flex;
+	}
+
+	.chip {
+		position: relative;
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		min-width: 0;
+		height: 28px;
+		padding: 0 var(--s2);
+		border-radius: var(--radius);
+		background: var(--surface);
+		color: var(--ink-muted);
+		font-size: var(--text-sm);
+		cursor: pointer;
+	}
+
+	.chip.bare {
+		width: 30px;
+		padding: 0;
+		justify-content: center;
+		background: none;
+		color: var(--ink-faint);
+	}
+
+	.chip.bare:has(.said-text) {
+		width: auto;
+	}
+
+	.chip:hover,
+	.chip[aria-expanded='true'] {
+		background: var(--nav-hover-bg);
+		color: var(--ink);
+	}
+
+	.chip.late {
+		color: var(--p1);
+	}
+
+	.chip svg {
+		width: 16px;
+		height: 16px;
+		flex: none;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 1.6;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+
+	.said-text {
+		min-width: 0;
+		max-width: 16rem;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.pick select {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		opacity: 0;
+		cursor: pointer;
+	}
+
+	/* The ring goes on the chip, since what holds the focus cannot be seen. */
+	.pick:has(select:focus-visible),
+	.upload:has(input:focus-visible) {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
+	}
+
+	.dot {
+		width: 8px;
+		height: 8px;
+		border-radius: var(--radius-full);
+		flex: none;
+	}
+
+	.panel {
+		display: flex;
+		flex-direction: column;
+		gap: var(--s3);
+		padding: var(--s3);
+		border-radius: var(--radius);
+		background: var(--surface);
+	}
+
+	.panel input {
+		background: var(--ground);
 	}
 
 	/* Dato og tid på én linje: de er ét svar på ét spørgsmål, og tiden er den
@@ -1065,8 +1479,6 @@
 	label,
 	.field-label {
 		font-size: var(--text-xs);
-		text-transform: uppercase;
-		letter-spacing: 0.06em;
 		color: var(--ink-faint);
 	}
 
@@ -1138,51 +1550,42 @@
 		overflow-wrap: break-word;
 	}
 
-	/* The title is the one field that should not look like a field until you are in
-	   it — it is a heading that happens to be editable. */
-	.title {
-		font-size: var(--text-lg);
-		font-weight: 560;
-		letter-spacing: -0.015em;
+	/* The title and the description do not look like fields, because in this state
+	   they are the task — the caret is what says they can be written in. */
+	.title,
+	.description {
+		padding: 0;
 		background: transparent;
-		border-color: transparent;
-		padding-left: 0;
+		border: 0;
+		border-radius: 0;
 		/* Højden sættes af `grow`, så håndtaget ville love noget, det ikke kan
 		   holde: trækker man i det, retter det næste bogstav det tilbage. */
 		resize: none;
 		overflow: hidden;
 	}
 
-	.title:hover {
-		border-color: var(--line);
-		padding-left: var(--s3);
+	.title {
+		font-size: var(--text-base);
+		font-weight: 560;
+		line-height: 1.45;
 	}
 
-	.title:focus {
-		background: var(--surface);
-		padding-left: var(--s3);
+	.drawer .title {
+		font-size: var(--text-lg);
 	}
 
-	.grid {
-		display: grid;
-		grid-template-columns: 1fr 1fr;
-		gap: var(--s3);
+	.description {
+		color: var(--ink-muted);
+	}
+
+	.description::placeholder {
+		color: var(--ink-faint);
 	}
 
 	section {
 		display: flex;
 		flex-direction: column;
 		gap: var(--s2);
-		padding-top: var(--s3);
-		border-top: 1px solid var(--line);
-	}
-
-	h3 {
-		font-size: var(--text-xs);
-		text-transform: uppercase;
-		letter-spacing: 0.06em;
-		color: var(--ink-faint);
-		font-weight: 560;
 	}
 
 	.subtask,
@@ -1209,13 +1612,28 @@
 		flex: none;
 		width: 16px;
 		height: 16px;
-		border: 1.5px solid var(--line-strong);
-		border-radius: var(--radius-full);
+		border: 1.5px solid var(--check-line);
+		border-radius: 4px;
 		display: grid;
 		place-items: center;
 		transition:
 			background var(--fast) var(--ease),
 			border-color var(--fast) var(--ease);
+	}
+
+	.check.main {
+		width: var(--check-size);
+		height: var(--check-size);
+		margin-top: 2px;
+		border-radius: var(--radius-check);
+	}
+
+	.drawer .check.main {
+		margin-top: 4px;
+	}
+
+	[data-priority='1'] .check.main {
+		border-color: var(--p1);
 	}
 
 	.check:hover {
@@ -1233,8 +1651,13 @@
 		fill: none;
 		stroke: var(--accent-ink);
 		stroke-width: 3;
+		opacity: 0;
 		stroke-linecap: round;
 		stroke-linejoin: round;
+	}
+
+	.check.checked svg {
+		opacity: 1;
 	}
 
 	.file a,
@@ -1279,16 +1702,14 @@
 		background: var(--danger-sunken);
 	}
 
-	.upload {
-		font-size: var(--text-sm);
-		color: var(--accent);
-		cursor: pointer;
-		text-transform: none;
-		letter-spacing: normal;
-	}
-
+	/* Out of sight but still there to be tabbed to. */
 	.upload input {
-		display: none;
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		opacity: 0;
+		cursor: pointer;
 	}
 
 	form {
@@ -1362,12 +1783,17 @@
 			border-left: 0;
 		}
 
-		/* Two columns is half a phone each: Prioritet collapses to "Ing" and the
-		   due-row (date + fixed-width time + duration) runs off the right edge. One
-		   column per field gives each its full width; the due-row wraps if even that
-		   is not enough. */
-		.grid {
-			grid-template-columns: 1fr;
+		/* Fingers, and a row of icons that no longer has a list beside it. */
+		.chip {
+			height: 36px;
+		}
+
+		.chip.bare {
+			width: 38px;
+		}
+
+		.where {
+			margin-left: 0;
 		}
 
 		.due {

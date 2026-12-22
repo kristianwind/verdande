@@ -93,7 +93,8 @@
 	   klikket væk uden at blive læst. Den her skubber i stedet, står til den
 	   bliver besvaret, og forsvinder så for altid. */
 	.notice {
-		margin: 0 0 var(--s3);
+		/* På linje med siden under den, ikke op ad menuen. */
+		margin: 0 auto var(--s3);
 		max-width: 44rem;
 		padding: var(--s3);
 		border: 1px solid var(--line);

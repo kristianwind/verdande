@@ -2066,6 +2066,7 @@
 
 	.links {
 		display: flex;
+		min-width: 0;
 		flex-wrap: wrap;
 		gap: var(--s1);
 	}
@@ -2346,10 +2347,13 @@
 	.actions {
 		margin-left: auto;
 		display: flex;
+		flex-wrap: wrap;
+		justify-content: flex-end;
 		gap: var(--s2);
 	}
 
 	.button {
+		white-space: nowrap;
 		border: 1px solid var(--line-strong);
 		border-radius: var(--radius);
 		padding: var(--s1) var(--s3);

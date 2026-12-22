@@ -1,7 +1,7 @@
 <script>
 	/** I dag: what is overdue, and what is due today. */
 	import { api } from '$lib/api.js';
-	import { app } from '$lib/stores.svelte.js';
+	import { app, clockOf } from '$lib/stores.svelte.js';
 	import TaskRow from '$lib/components/TaskRow.svelte';
 	import QuickAdd from '$lib/components/QuickAdd.svelte';
 	import { t, tag } from '$lib/i18n.svelte.js';
@@ -99,10 +99,63 @@
 	// through quick add — which is pushed into the store, not into that list —
 	// never appeared until a reload, which is exactly the moment the interface has
 	// to feel immediate.
+	//
+	// `placed`: a task that is open is filed where it was when it was opened. See
+	// the store.
 	let liveOverdue = $derived(
-		app.tasks.filter((t) => !t.completed && t.due_date && t.due_date < isoToday)
+		app.tasks.filter((task) => {
+			const at = app.placed(task);
+			return !at.completed && at.due_date && at.due_date < isoToday;
+		})
 	);
-	let liveToday = $derived(app.tasks.filter((t) => !t.completed && t.due_date === isoToday));
+	let liveToday = $derived(
+		app.tasks.filter((task) => {
+			const at = app.placed(task);
+			return !at.completed && at.due_date === isoToday;
+		})
+	);
+
+	/**
+	 * What has an hour, in the order of the hours; and what only has the day.
+	 *
+	 * Two different kinds of thing in one list: the first happens whether or not you
+	 * get to it, the second is done when there is room. Mixed, the ten o'clock call
+	 * was the fourth line down, under three errands.
+	 */
+	let timed = $derived(
+		liveToday
+			.filter((task) => app.placed(task).due_datetime)
+			.sort((a, b) =>
+				clockOf(app.placed(a).due_datetime).localeCompare(clockOf(app.placed(b).due_datetime))
+			)
+	);
+	let untimed = $derived(liveToday.filter((task) => !app.placed(task).due_datetime));
+	let count = $derived(liveOverdue.length + liveToday.length);
+
+	/**
+	 * Everything overdue, given today's date. The hour is kept: "ring kl. 10" is
+	 * still a ten o'clock call.
+	 *
+	 * With a way back, because it touches a whole list in one press and the dates it
+	 * replaces are written nowhere else.
+	 */
+	async function moveToToday() {
+		const before = liveOverdue.map((task) => ({
+			id: task.id,
+			date: task.due_date,
+			time: task.due_datetime ? clockOf(task.due_datetime) : ''
+		}));
+		await Promise.all(before.map((was) => app.reschedule(was.id, isoToday)));
+
+		// Only the ones that went. A task in a project you may only read is refused,
+		// and that has already been said by the time this is.
+		const moved = before.filter((was) => app.get(was.id)?.due_date === isoToday);
+		if (!moved.length) return;
+		app.toast(t('view.movedToToday', { n: moved.length }), {
+			action: t('task.undo'),
+			onaction: () => moved.forEach((was) => app.reschedule(was.id, was.date, was.time))
+		});
+	}
 
 	let date = $derived(
 		new Date().toLocaleDateString(tag(), {
@@ -114,9 +167,13 @@
 </script>
 
 <div class="view">
-	<header>
-		<h1>{t('nav.today')}</h1>
-		<p>{date}</p>
+	<header class="top">
+		<h1><span class="tile" aria-hidden="true">{new Date().getDate()}</span>{t('nav.today')}</h1>
+		<p>
+			{date}{#if loaded && count}{' · '}{count === 1
+					? t('view.taskCountOne')
+					: t('view.taskCount', { n: count })}{/if}
+		</p>
 	</header>
 
 	<QuickAdd />
@@ -150,19 +207,39 @@
 
 	{#if liveOverdue.length}
 		<section>
-			<h2 class="overdue">{t('view.overdue')}</h2>
+			<div class="list-head">
+				<h2 class="overdue">{t('view.overdue')}</h2>
+				<button class="move" onclick={moveToToday}>{t('view.moveToToday')}</button>
+			</div>
 			{#each liveOverdue as task (task.id)}
-				<TaskRow {task} />
+				<TaskRow {task} place />
+			{/each}
+		</section>
+	{/if}
+
+	{#if timed.length}
+		<section>
+			<h2 class="list-head">{t('view.schedule')}</h2>
+			{#each timed as task (task.id)}
+				<div class="timed">
+					<time datetime={clockOf(app.placed(task).due_datetime)}
+						>{new Date(app.placed(task).due_datetime).toLocaleTimeString(tag(), {
+							hour: '2-digit',
+							minute: '2-digit'
+						})}</time
+					>
+					<div class="what"><TaskRow {task} place day={isoToday} clock={false} /></div>
+				</div>
 			{/each}
 		</section>
 	{/if}
 
 	<section>
-		{#if liveOverdue.length}
-			<h2>{t('nav.today')}</h2>
+		{#if untimed.length && (timed.length || liveOverdue.length)}
+			<h2 class="list-head">{timed.length ? t('view.restOfDay') : t('nav.today')}</h2>
 		{/if}
-		{#each liveToday as task (task.id)}
-			<TaskRow {task} />
+		{#each untimed as task (task.id)}
+			<TaskRow {task} place day={isoToday} />
 		{/each}
 
 		{#if loaded && !liveToday.length && !liveOverdue.length}
@@ -259,31 +336,95 @@
 	}
 
 	h1 {
+		display: flex;
+		align-items: center;
+		gap: var(--s3);
 		font-size: var(--text-2xl);
+		letter-spacing: -0.02em;
 	}
 
-	header p {
-		margin: var(--s1) 0 0;
+	.tile {
+		width: 30px;
+		height: 30px;
+		flex: none;
+		display: grid;
+		place-items: center;
+		border-radius: 8px;
+		background: var(--accent);
+		color: var(--accent-ink);
+		font-size: 14px;
+		font-weight: 700;
+		letter-spacing: 0;
+	}
+
+	.top p {
+		margin: var(--s1) 0 0 calc(30px + var(--s3));
 		color: var(--ink-faint);
-		font-size: var(--text-sm);
-		text-transform: capitalize;
+		font-size: var(--text-base);
+	}
+
+	/* The first letter only: `capitalize` would also have a go at "December". */
+	.top p::first-letter {
+		text-transform: uppercase;
 	}
 
 	section {
 		margin-top: var(--s5);
 	}
 
-	h2 {
-		font-size: var(--text-xs);
-		font-weight: 560;
-		text-transform: uppercase;
-		letter-spacing: 0.06em;
-		color: var(--ink-faint);
-		padding: 0 var(--s2) var(--s2);
+	div.list-head {
+		justify-content: space-between;
+	}
+
+	.list-head h2 {
+		font: inherit;
+		letter-spacing: inherit;
 	}
 
 	h2.overdue {
 		color: var(--p1);
+	}
+
+	.move {
+		color: var(--accent);
+		font-size: var(--text-xs);
+	}
+
+	.move:hover {
+		text-decoration: underline;
+	}
+
+	/* The hour in a column of its own, where the eye can run down it. */
+	.timed {
+		display: flex;
+		align-items: flex-start;
+	}
+
+	.timed time {
+		flex: none;
+		width: 3.25rem;
+		padding: var(--s2) 0 0 var(--s2);
+		font-size: var(--text-sm);
+		line-height: calc(var(--text-base) * 1.45);
+		color: var(--ink-faint);
+		font-variant-numeric: tabular-nums;
+	}
+
+	.what {
+		flex: 1;
+		min-width: 0;
+	}
+
+	/* The date sits under the title on a phone, where the tile is not drawn: the
+	   title is the large one the system's own apps open with. */
+	@media (max-width: 820px) {
+		.tile {
+			display: none;
+		}
+
+		.top p {
+			margin-left: 0;
+		}
 	}
 
 	.clear {

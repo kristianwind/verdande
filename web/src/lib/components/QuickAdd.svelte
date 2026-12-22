@@ -11,6 +11,11 @@
 	 * A contenteditable would let us style the text directly and would also break
 	 * autocorrect, IME input and undo, which is a bad trade for a box people type
 	 * one line into.
+	 *
+	 * On a page it is not there until it is wanted. An empty field across the top of
+	 * every list is the first thing read and the last thing needed, so "Ny opgave",
+	 * ⌘N or simply starting to write brings it out, and leaving it empty puts it
+	 * away again.
 	 */
 	import { api } from '$lib/api.js';
 	import { app } from '$lib/stores.svelte.js';
@@ -46,9 +51,60 @@
 	let text = $state('');
 	let spans = $state([]);
 	let submitting = $state(false);
+	/** An inserted list, waiting to be said yes to. See `onpaste`. */
+	let pending = $state([]);
 	let input;
 	let mirror;
-	let focused = $state(false);
+
+	/**
+	 * Out, or put away. Only the page's own field is ever put away; the one in the
+	 * phone's sheet is inside something that opens and closes by itself.
+	 *
+	 * Put away means a pixel tall and see-through, not gone. iOS opens the keyboard
+	 * only for a field that exists at the moment of the tap, and a field that has to
+	 * be drawn first does not.
+	 */
+	let out = $state(false);
+	let open = $derived(!marked || out || !!text.trim() || pending.length > 0);
+
+	/** A press in progress somewhere on the page. */
+	let pressing = false;
+
+	/**
+	 * Put away — but not in the middle of a press.
+	 *
+	 * Leaving the field happens on the way *down*, and folding it then moves the
+	 * list up under a finger that has not let go yet: the click lands on the row
+	 * below the one that was aimed at.
+	 *
+	 * A press can also turn into a drag, which ends the press (`pointercancel`) long
+	 * before anything is let go of. Folding there moves every place there is to drop
+	 * it, so a drag is waited out as well.
+	 */
+	function putAway() {
+		const fold = () => document.activeElement !== input && (out = false);
+		if (!pressing) return fold();
+
+		let dragging = false;
+		const waiting = new AbortController();
+		const over = () => {
+			waiting.abort();
+			setTimeout(fold, 0);
+		};
+		const on = (event, handler) =>
+			window.addEventListener(event, handler, { capture: true, signal: waiting.signal });
+		on('dragstart', () => (dragging = true));
+		on('pointerup', over);
+		on('pointercancel', () => dragging || over());
+		on('dragend', over);
+		// The row that was dragged may be gone from the page by the time the drag ends,
+		// and then nothing says that it did.
+		on('drop', over);
+	}
+
+	$effect(() => {
+		if (marked) return app.quickAddMounted(projectId);
+	});
 
 	/**
 	 * Keeps the tint under the right characters when the line is longer than the
@@ -163,8 +219,6 @@
 	 * opdage bagefter, og listen er også svaret på "forstod den indrykningen" —
 	 * stillet mens der stadig er en Fortryd-knap.
 	 */
-	let pending = $state([]);
-
 	function onpaste(event) {
 		const pasted = event.clipboardData?.getData('text/plain') ?? '';
 		if (!pasted.includes('\n')) return;
@@ -243,8 +297,14 @@
 	}
 </script>
 
-<form class="quickadd" onsubmit={submit}>
-	<span class="plus" aria-hidden="true">+</span>
+<svelte:window
+	onpointerdowncapture={() => (pressing = true)}
+	onpointerupcapture={() => (pressing = false)}
+	onpointercancelcapture={() => (pressing = false)}
+/>
+
+<form class="quickadd" class:away={!open} class:plain={!marked} onsubmit={submit}>
+	<span class="box" aria-hidden="true"></span>
 
 	<div class="field">
 		<!-- The mirror sits behind the input and must match it exactly: same font,
@@ -266,8 +326,8 @@
 			{onkeydown}
 			onscroll={syncScroll}
 			oninput={syncScroll}
-			onfocus={() => (focused = true)}
-			onblur={() => (focused = false)}
+			onfocus={() => (out = true)}
+			onblur={putAway}
 			type="text"
 			data-quickadd={marked ? '' : undefined}
 			placeholder={t('task.placeholder')}
@@ -303,13 +363,8 @@
 	<!-- What the parser understands, spelled out while somebody is typing into it.
 	     It was in the placeholder before, which is the one place a hint cannot be:
 	     the placeholder disappears at the first keystroke, so the help was gone
-	     exactly when it started being useful.
-
-	     Floated rather than in the flow. In the flow it pushed the whole list down
-	     the moment the field took focus, and a click aimed at the first task landed
-	     on the second — twelve tests caught it, which is twelve more than the eye
-	     would have. -->
-	{#if focused}
+	     exactly when it started being useful. -->
+	{#if open}
 		<p class="syntax">
 			{#each syntax as item}
 				<span><kbd>{item.mark}</kbd> {item.what}</span>
@@ -323,8 +378,7 @@
 	   svævende: den skal kunne klikkes på, og den er noget, man læser færdig frem
 	   for et vink, der forsvinder. */
 	.pasted {
-		grid-column: 1 / -1;
-		margin-top: var(--s2);
+		flex-basis: 100%;
 		border: 1px solid var(--line);
 		border-radius: var(--radius);
 		background: var(--surface);
@@ -370,21 +424,16 @@
 		text-decoration: underline;
 	}
 
-	/* Sits under the field it explains, in the same rhythm as a hint anywhere else. */
+	/* Sits under the field it explains, in the same rhythm as a hint anywhere else.
+	   In the flow: the box only opens when somebody asked for it, so nothing is
+	   moved from under a pointer that was on its way to something else. */
 	.syntax {
-		/* Nothing to click, and it floats over the first task in the list — which it
-		   promptly swallowed the clicks of. Legends are for reading. */
-		pointer-events: none;
-		position: absolute;
-		top: 100%;
-		left: 0;
-		right: 0;
-		z-index: 2;
-		background: var(--surface);
+		flex-basis: 100%;
+		margin: 0;
 		display: flex;
 		flex-wrap: wrap;
 		gap: var(--s1) var(--s3);
-		padding: var(--s1) 0 0 var(--s4);
+		padding-left: calc(var(--check-size) + var(--s3));
 		font-size: var(--text-xs);
 		color: var(--ink-faint);
 	}
@@ -394,35 +443,47 @@
 		color: var(--ink-muted);
 	}
 
+	/* The card a task is written on, and the same card one is opened as. */
 	.quickadd {
 		position: relative;
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: var(--s3);
-		padding: var(--s3) var(--s2);
-		border-bottom: 1px solid var(--line);
-		/* Luft under stregen.
-		 *
-		 * Stregen skiller "skriv en ny" fra "det, der allerede er", og uden afstand
-		 * sad den første sektion klods op ad den — så den læste som en kant om
-		 * sektionen frem for som en afslutning på feltet over. En streg skal have
-		 * plads på begge sider for at kunne ses som en streg. */
+		gap: var(--s2) var(--s3);
+		padding: var(--s3) var(--s3) var(--s3) var(--s2);
 		margin-bottom: var(--s4);
+		background: var(--surface-raised);
+		border: 1px solid var(--line);
+		border-radius: var(--radius-lg);
+		box-shadow: var(--shadow-card);
 	}
 
-	.plus {
+	/* In the phone's sheet, which is already a card of its own. */
+	.quickadd.plain {
+		margin-bottom: 0;
+		border-color: transparent;
+		box-shadow: none;
+	}
+
+	.quickadd.away {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		padding: 0;
+		margin: 0;
+		border: 0;
+		overflow: hidden;
+		opacity: 0;
+		pointer-events: none;
+	}
+
+	/* The box the task will have, not yet something to tick. */
+	.box {
 		flex: none;
-		width: 20px;
-		height: 20px;
-		display: grid;
-		place-items: center;
-		color: var(--ink-faint);
-		font-size: var(--text-lg);
-		line-height: 1;
-	}
-
-	.quickadd:focus-within .plus {
-		color: var(--accent);
+		width: var(--check-size);
+		height: var(--check-size);
+		border: 1.5px dashed var(--check-line);
+		border-radius: var(--radius-check);
 	}
 
 	.field {

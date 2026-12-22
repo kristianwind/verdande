@@ -785,7 +785,5 @@
 	.count span {
 		font-size: var(--text-xs);
 		color: var(--ink-faint);
-		text-transform: uppercase;
-		letter-spacing: 0.06em;
 	}
 </style>
