@@ -272,7 +272,9 @@ func (db *DB) allNotes(ctx context.Context, userID string, archived bool) ([]Not
 		    OR project_id IN (
 		      SELECT id FROM projects WHERE owner_id = ? AND deleted_at IS NULL
 		      UNION
-		      SELECT project_id FROM project_members WHERE user_id = ?
+		      SELECT m.project_id FROM project_members m
+		        JOIN projects p ON p.id = m.project_id
+		       WHERE m.user_id = ? AND p.deleted_at IS NULL
 		    )
 		    OR notes.id IN (SELECT note_id FROM note_shares WHERE user_id = ?)
 		  )

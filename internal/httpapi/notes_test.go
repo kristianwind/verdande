@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/kristianwind/verdande/internal/store"
 )
 
 // A note in a project is the project's; a note in no project is its author's.
@@ -42,6 +44,41 @@ func TestANoteIsNotReadableByJustAnybody(t *testing.T) {
 	if resp.StatusCode != http.StatusNotFound {
 		t.Errorf("a stranger got %d for somebody else's note, want 404", resp.StatusCode)
 	}
+}
+
+// The list shows each note's title and first lines, so it has to stop where opening
+// the note does: a project in the trash is out of reach for everybody in it.
+func TestTheNotesOfAProjectInTheTrashAreNotListed(t *testing.T) {
+	ts := newTestServer(t)
+	ts.bootstrap(t)
+	other := ts.newUser(t, "sofie@example.dk", "Sofie")
+
+	firma := ts.made(t, "/api/v1/projects", map[string]any{"name": "Firma"})
+	ts.made(t, "/api/v1/notes", map[string]any{"body": "Fremme", "project_id": firma})
+	away := ts.made(t, "/api/v1/notes", map[string]any{"body": "Lagt væk", "project_id": firma})
+	ts.must(t, "POST", "/api/v1/notes/bulk", map[string]any{"ids": []string{away}, "archived": true})
+	err := ts.db.AddMember(t.Context(), firma, userID(t, ts, "sofie@example.dk"), store.RoleViewer)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	listed := func(want int, when string) {
+		t.Helper()
+		for who, c := range map[string]*testServer{"the owner": ts, "a member": other} {
+			for _, path := range []string{"/api/v1/notes", "/api/v1/notes?archived=1"} {
+				_, body := c.do(t, "GET", path, nil)
+				if got := len(body["notes"].([]any)); got != want {
+					t.Errorf("%s: %s sees %d notes in %s, want %d", when, who, got, path, want)
+				}
+			}
+		}
+	}
+
+	listed(1, "before")
+	ts.must(t, "DELETE", "/api/v1/projects/"+firma, nil)
+	listed(0, "in the trash")
+	ts.must(t, "POST", "/api/v1/trash/projects/"+firma+"/restore", nil)
+	listed(1, "restored")
 }
 
 // Searching must not become a way to read what you cannot open. The filter is
