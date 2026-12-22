@@ -23,6 +23,27 @@ import { browser } from '$app/environment';
  */
 export const RIDE_OUT_MS = 15_000;
 
+/** Between asking whether the server is back: the first time, and the rest. */
+const ASK_FIRST_MS = 2000;
+const ASK_MS = 10_000;
+/** A click while there is no connection asks too, but not more often than this. */
+const ASK_AGAIN_MS = 2000;
+
+/**
+ * The promise, or a failure once `ms` have gone.
+ *
+ * For what may never answer at all: a response that stops half way, a database that
+ * has lost its connection. Neither is an error anybody is told about, and whatever
+ * waits for one waits until the app is quit.
+ */
+export function inTime(promise, ms, what = 'timed out') {
+	let timer;
+	return Promise.race([
+		promise,
+		new Promise((_, reject) => (timer = setTimeout(() => reject(new Error(what)), ms)))
+	]).finally(() => clearTimeout(timer));
+}
+
 class Connectivity {
 	/** 'online' — every recent request reached the server.
 	 *  'retrying' — a request failed on the network and is being retried.
@@ -40,11 +61,15 @@ class Connectivity {
 
 	/** When the trouble began, in ms; 0 while there is none. */
 	since = 0;
-	/** Told when trouble begins. Somebody has to keep asking whether it is over, and
-	 *  the pages only ask when they are clicked. */
-	ontrouble = () => {};
+	/** Whether the server answers, right now. Set by api.js, and always settles. */
+	ask = async () => false;
+	/** Told when the server is back after having been lost. */
+	onback = () => {};
 	#seen = false;
 	#timer;
+	#next;
+	#asking = false;
+	#asked = 0;
 
 	/** The status, asked without being told when it changes. For the request layer:
 	 *  pages call that from effects, and a page that came to depend on the status
@@ -59,9 +84,48 @@ class Connectivity {
 		this.#seen = true;
 		this.since = 0;
 		clearTimeout(this.#timer);
+		clearTimeout(this.#next);
 		this.status = 'online';
 		this.out = false;
-		if (was === 'lost') this.restored++;
+		if (was === 'lost') {
+			this.restored++;
+			this.onback();
+		}
+	}
+
+	/** Asks now rather than when it is due, if there is any doubt. */
+	check() {
+		if (untrack(() => this.status) === 'online') return;
+		if (Date.now() - this.#asked >= ASK_AGAIN_MS) this.#askIn(0);
+	}
+
+	/**
+	 * Asks until there is an answer, for as long as there is trouble.
+	 *
+	 * On its own, and on purpose. While the server is lost every page reads the copy
+	 * and none of them asks, so this is the only way back — and it was once left to the
+	 * loop that keeps the copy, which could get stuck on a half-finished answer or a
+	 * database that had gone away, and took the way back with it.
+	 */
+	#askIn(ms) {
+		clearTimeout(this.#next);
+		this.#next = setTimeout(async () => {
+			// The one under way decides what happens next.
+			if (this.#asking) return;
+			this.#asking = true;
+			this.#asked = Date.now();
+			let answered = false;
+			try {
+				answered = await this.ask();
+			} catch {
+				// Not an answer.
+			}
+			this.#asking = false;
+			if (answered) return this.reachable();
+			if (this.status === 'online') return;
+			this.lost();
+			this.#askIn(ASK_MS);
+		}, ms);
 	}
 
 	/** A request failed on the network and is about to be tried again. */
@@ -81,7 +145,7 @@ class Connectivity {
 	#trouble() {
 		if (this.since) return;
 		this.since = Date.now();
-		this.ontrouble();
+		this.#askIn(ASK_FIRST_MS);
 		this.#timer = setTimeout(() => (this.out = this.status !== 'online'), RIDE_OUT_MS);
 	}
 }
@@ -93,7 +157,16 @@ if (browser) {
 	// to fail. It does not, on its own, mean the server is unreachable — but with no
 	// route there is nothing a save can do but wait, and the honest thing is to show
 	// it waiting.
-	window.addEventListener('offline', () => connectivity.retrying());
+	window.addEventListener('offline', () => {
+		connectivity.retrying();
+		connectivity.check();
+	});
+	// And the moments when it is most likely to be over.
+	window.addEventListener('online', () => connectivity.check());
+	window.addEventListener('focus', () => connectivity.check());
+	document.addEventListener('visibilitychange', () => {
+		if (document.visibilityState === 'visible') connectivity.check();
+	});
 }
 
 /**

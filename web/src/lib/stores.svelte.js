@@ -14,6 +14,7 @@
 import { MediaQuery, SvelteMap } from 'svelte/reactivity';
 import { untrack } from 'svelte';
 import { api, ApiError, humanMessage, onChanged } from './api.js';
+import { connectivity } from './connectivity.svelte.js';
 import { sync } from './local/sync.svelte.js';
 import { i18n, t } from './i18n.svelte.js';
 import { appSession, isNativeApp } from './platform.js';
@@ -449,6 +450,8 @@ class AppState {
 		socket.onopen = () => {
 			this.connected = true;
 			this.#reconnectDelay = 1000;
+			// It goes another way than the rest, and it got through.
+			connectivity.check();
 			// Whatever was said while it was closed was said to nobody.
 			sync.soon();
 		};

@@ -1,13 +1,13 @@
 /**
- * Keeps this device's copy current, and finds out when the network is back.
+ * Keeps this device's copy current.
  *
- * Both are the same question. Asking what has changed is the cheapest thing there
- * is to ask, and an answer to it says the server can be reached — so while it
- * cannot, this goes on asking.
+ * Whether the server can be reached is not decided here. It was, and then a copy that
+ * had got stuck kept the whole app from finding out that the network was back; see
+ * connectivity.svelte.js.
  */
 import { browser } from '$app/environment';
 import { api } from '../api.js';
-import { connectivity } from '../connectivity.svelte.js';
+import { connectivity, inTime } from '../connectivity.svelte.js';
 import { appSession, isNativeApp } from '../platform.js';
 import { copy } from './copy.js';
 
@@ -15,9 +15,10 @@ import { copy } from './copy.js';
 const SOON_MS = 1500;
 /** With nothing heard. The socket says most things sooner. */
 const QUIET_MS = 5 * 60_000;
-/** Between attempts while the server cannot be reached: the first, and the rest. */
-const RETRY_FIRST_MS = 2000;
+/** After an attempt that failed though the server is there. Doubled each time. */
 const RETRY_MS = 10_000;
+/** For writing down one part of an answer. */
+const WRITE_MS = 30_000;
 
 class Sync {
 	/** When the copy was last known to be current, in ms. 0 when there is none. */
@@ -26,13 +27,14 @@ class Sync {
 	#on = false;
 	#running = false;
 	#again = false;
+	#failed = 0;
 	#timer;
 
 	/** Called when it is known who is signed in. */
 	async start(user) {
 		const server = isNativeApp() ? appSession.server() : '';
 		try {
-			const state = await copy.start(`${user.id}@${server}`);
+			const state = await inTime(copy.start(`${user.id}@${server}`), WRITE_MS);
 			this.at = state.at;
 		} catch {
 			return; // No database to be had. The app works as it did without one.
@@ -44,11 +46,6 @@ class Sync {
 	/** Something changed. */
 	soon() {
 		if (this.#on) this.#in(SOON_MS);
-	}
-
-	/** The server did not answer somebody else. */
-	probe() {
-		if (this.#on) this.#in(RETRY_FIRST_MS);
 	}
 
 	/** Signed out: nothing is left, and nothing more is fetched. */
@@ -65,7 +62,8 @@ class Sync {
 	}
 
 	async run() {
-		if (!this.#on) return;
+		// Run again when the server is back; see the foot of this file.
+		if (!this.#on || connectivity.isLost) return;
 		if (this.#running) {
 			this.#again = true;
 			return;
@@ -75,21 +73,19 @@ class Sync {
 		let wait = QUIET_MS;
 		try {
 			await this.#catchUp();
+			this.#failed = 0;
 		} catch (e) {
 			if (e?.status === 401) {
 				await this.stop();
 			} else if (e?.code === 'offline') {
-				// Once can be a blip. Twice is no connection.
-				if (connectivity.status === 'online') {
-					connectivity.retrying();
-					wait = RETRY_FIRST_MS;
-				} else {
-					connectivity.lost();
-					wait = RETRY_MS;
-				}
+				// Only a doubt. It is settled by asking the server something small.
+				connectivity.retrying();
+			} else if (!e?.status) {
+				// Not the server: the disk is full, or the database has gone away.
+				copy.reconnect();
 			}
-			// Anything else is the server having trouble, or the disk being full. The
-			// copy is as good as it was, and is tried again in its own time.
+			// The copy is as good as it was, and is tried again.
+			wait = Math.min(RETRY_MS * 2 ** this.#failed++, QUIET_MS);
 		} finally {
 			this.#running = false;
 		}
@@ -101,17 +97,17 @@ class Sync {
 
 	async #catchUp() {
 		for (;;) {
-			const state = await copy.state();
+			const state = await inTime(copy.state(), WRITE_MS);
 			// Signed out in another tab.
 			if (!state) return;
 			const page = await api.sync(state.cursor, state.listsHash);
 			if (page.reset) {
 				// Without a cursor there is nothing to start over from.
 				if (!state.cursor) return;
-				await copy.startOver(state);
+				await inTime(copy.startOver(state), WRITE_MS);
 				continue;
 			}
-			if ((await copy.apply(state, page)) && !page.more) {
+			if ((await inTime(copy.apply(state, page), WRITE_MS)) && !page.more) {
 				this.at = Date.now();
 				return;
 			}
@@ -121,12 +117,9 @@ class Sync {
 
 export const sync = new Sync();
 
-connectivity.ontrouble = () => sync.probe();
+connectivity.onback = () => sync.run();
 
 if (browser) {
-	window.addEventListener('online', () => sync.run());
-	// Asked at once, so the app turns to the copy now and not at the next click.
-	window.addEventListener('offline', () => sync.run());
 	document.addEventListener('visibilitychange', () => {
 		if (document.visibilityState === 'visible') sync.run();
 	});

@@ -399,3 +399,62 @@ test('intet ligger tilbage på enheden, når man har logget ud', async ({
 		await ida.context.dispose();
 	}
 });
+
+/**
+ * The app finds out by itself that the server is back — also when the thing that
+ * keeps the copy has got stuck. It used to be the same loop that did both: an answer
+ * that stopped half way left it waiting for ever, and the app said "no connection"
+ * until somebody quit it and opened it again.
+ */
+for (const [what, breakIt] of [
+	['et svar gik i stå halvvejs', () => {
+		const real = window.fetch;
+		window.fetch = (input, init) =>
+			String(input?.url ?? input).includes('/api/v1/sync')
+				? Promise.resolve(new Response(new ReadableStream({}), { status: 200 }))
+				: real(input, init);
+	}],
+	['kopien ikke kan læses', () => {
+		IDBDatabase.prototype.transaction = () => {
+			throw new DOMException('Connection to Indexed Database server lost', 'UnknownError');
+		};
+	}],
+	['kopien aldrig svarer', () => {
+		const real = IDBDatabase.prototype.transaction;
+		IDBDatabase.prototype.transaction = function (...args) {
+			const tx = real.apply(this, args);
+			// Requests are made and nobody is told how they went.
+			for (const name of ['oncomplete', 'onabort', 'onerror']) {
+				Object.defineProperty(tx, name, { set() {}, get: () => null });
+			}
+			return tx;
+		};
+	}]
+]) {
+	test(`appen opdager selv, at nettet er tilbage, når ${what}`, async ({ page, request }) => {
+		test.setTimeout(90_000);
+		const call = client(request);
+		const task = await call('POST', '/tasks', { content: 'Før og efter' });
+		await page.goto('/');
+		await expect(menu(page)).toBeVisible();
+		await copied(page, 'tasks', task.id);
+
+		await page.evaluate(breakIt);
+		// Something changes, so the loop is at work when the server goes.
+		await call('PATCH', `/tasks/${task.id}`, { content: 'Midt i det' });
+		await page.waitForTimeout(3000);
+
+		await page.route('**/api/v1/**', (r) =>
+			r.fulfill({ status: 502, contentType: 'text/html', body: '<h1>Bad gateway</h1>' })
+		);
+		await menu(page).getByRole('link', { name: 'Kommende' }).click();
+		await expect(page.locator('.netstatus.lost')).toBeVisible({ timeout: 25_000 });
+
+		// Nobody touches anything.
+		await page.unroute('**/api/v1/**');
+		await expect(pill(page)).toHaveCount(0, { timeout: 15_000 });
+		await menu(page).getByRole('link', { name: 'I dag' }).click();
+		await expect(page.getByRole('heading', { name: 'I dag', level: 1 })).toBeVisible();
+		await call('DELETE', `/tasks/${task.id}`);
+	});
+}
