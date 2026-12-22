@@ -418,14 +418,14 @@ export const da = {
 	// --- settings: alarm as standard -----------------------------------------------
 	'alarm.title': 'Alarm som standard',
 	'alarm.hint':
-		'Opgaver med bu00e5de en dato og et klokkeslu00e6t fu00e5r en alarm, uden at du beder om den. En opgave uden klokkeslu00e6t fu00e5r ingen — der er intet tidspunkt at ringe pu00e5. Skriv "ingen alarm" i linjen for at springe en enkelt over, eller "mind mig en time fu00f8r" for at give den sin egen.',
-	'alarm.on': 'Giv opgaver med et klokkeslu00e6t en alarm',
-	'alarm.when': 'Hvornu00e5r',
-	'alarm.atDue': 'Pu00e5 tidspunktet',
-	'alarm.minBefore': '{n} min. fu00f8r',
-	'alarm.hourBefore': '1 time fu00f8r',
-	'alarm.hoursBefore': '{n} timer fu00f8r',
-	'alarm.dayBefore': 'Dagen fu00f8r',
+		'Opgaver med både en dato og et klokkeslæt får en alarm, uden at du beder om den. En opgave uden klokkeslæt får ingen — der er intet tidspunkt at ringe på. Skriv "ingen alarm" i linjen for at springe en enkelt over, eller "mind mig en time før" for at give den sin egen.',
+	'alarm.on': 'Giv opgaver med et klokkeslæt en alarm',
+	'alarm.when': 'Hvornår',
+	'alarm.atDue': 'På tidspunktet',
+	'alarm.minBefore': '{n} min. før',
+	'alarm.hourBefore': '1 time før',
+	'alarm.hoursBefore': '{n} timer før',
+	'alarm.dayBefore': 'Dagen før',
 
 	// --- settings: notifications ---------------------------------------------------
 	'push.title': 'Notifikationer på enheden',

@@ -77,11 +77,35 @@ func TestTheTwoDictionariesUseTheSamePlaceholders(t *testing.T) {
 	}
 }
 
+// An escape that lost its backslash is still a valid string, so nothing complains:
+// the settings page said "Hvornu00e5r" for as long as nobody read it. The search words
+// for the settings are here too, where the same slip means a page is not found.
+func TestNoLetterIsLeftAsItsCode(t *testing.T) {
+	lib := filepath.Join("..", "..", "web", "src", "lib")
+	for _, path := range []string{
+		filepath.Join(lib, "locales", "da.js"),
+		filepath.Join(lib, "locales", "en.js"),
+		filepath.Join(lib, "settingsindex.js"),
+	} {
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, line := range strings.Split(string(body), "\n") {
+			if code := reBareCode.FindStringSubmatch(line); code != nil {
+				t.Errorf("%s:%d says %q where a letter was meant", filepath.Base(path), i+1, code[1])
+			}
+		}
+	}
+}
+
 var (
 	// `'some.key': 'the string',` — single-quoted keys and values, which is what
 	// prettier writes for these files.
 	reEntry       = regexp.MustCompile(`(?m)^\s*'([a-zA-Z0-9._]+)':\s*(.*?),?\s*$`)
 	rePlaceholder = regexp.MustCompile(`\{(\w+)\}`)
+	// `u00e5` with no backslash in front of it.
+	reBareCode = regexp.MustCompile(`(?:^|[^\\])(u[02][0-9a-f]{3})`)
 )
 
 func readKeys(t *testing.T, path string) map[string]bool {
