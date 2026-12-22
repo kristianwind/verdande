@@ -141,11 +141,12 @@ test('fanen, mærket og manifestet siger alle urd', async ({ page }) => {
 
 	const mærke = page.getByRole('navigation', { name: 'Hovedmenu' }).locator('.brand');
 	await expect(mærke.locator('.name')).toHaveText('urd');
-	// ð, ikke ᚹ wunjo og ikke ᚢ uruz. Begge de to er navngivne værdier frem for
+	// ð, ikke Verdandes cirkel og ikke ᚢ uruz. Begge de to er navngivne værdier frem for
 	// "der står noget": en tom span, Verdandes mærke og uruz-appens ser ens ud for
 	// en prøve, der kun spørger, om feltet er udfyldt.
 	await expect(mærke.locator('.rune')).toHaveText('ð');
 	await expect(mærke.locator('.rune')).not.toHaveText('ᚢ');
+	await expect(mærke.locator('.logo')).toHaveCount(0);
 
 	const manifest = await (await page.request.get('/manifest.webmanifest')).json();
 	expect(manifest.name).toBe('urd');
@@ -255,7 +256,7 @@ test('ikonet er urds, hele vejen ud', async ({ page }) => {
 	expect(svg, 'ð: skålen').toContain('cx="32" cy="42" r="12"');
 	expect(svg, 'ð: ascenderen').toContain('M44 36L27 10');
 	expect(svg, 'ð: tværstregen, som er det der skiller ð fra et d').toContain('M25 20h18');
-	expect(svg, 'og ikke ᚹ wunjos flag').not.toContain('M26 15l17');
+	expect(svg, 'og ikke Verdandes cirkel').not.toContain('M32 14A18 18');
 
 	// De tre PNG'er har ingen streger at læse, så de måles på at de er urds —
 	// sammenlignet med filen under sit eget navn, som ligger i samme byg.

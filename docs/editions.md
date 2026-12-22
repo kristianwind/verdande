@@ -7,7 +7,7 @@ One program, built once, with two faces.
 | What it is | Tasks, projects and notes | Notes |
 | `VERDANDE_EDITION` | `full` (the default) | `notes` |
 | Routes served | 200 | 137 |
-| Mark | ᚹ | ᚢ |
+| Mark | a circle about to close | ð |
 
 Set `VERDANDE_EDITION=notes` and the instance is urd: the task routes are not
 mounted, the sidebar has no way to them, search answers with notes only, and the
@@ -49,7 +49,7 @@ can install.
 | entry | `/` | `/urd` |
 | manifest | `/manifest.webmanifest` | `/urd.webmanifest` |
 | manifest `id` | `/` | `/urd` |
-| tab and mark | verdande, ᚹ | urd, ð |
+| tab and mark | verdande, the circle | urd, ð |
 | database, account, login | the same | the same |
 
 An operating system does not install a URL, it installs a **manifest**, and the
