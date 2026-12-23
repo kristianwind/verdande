@@ -86,8 +86,10 @@
 	);
 
 	async function load() {
-		const data = await api.today();
-		app.tasks = [...data.overdue, ...data.today];
+		await app.showTasks(
+			() => api.today(),
+			(data) => [...data.overdue, ...data.today]
+		);
 		loaded = true;
 	}
 

@@ -66,8 +66,8 @@
 
 	$effect(() => {
 		connectivity.restored; // Loaded again when the server is back.
-		api.allTasks().then((data) => {
-			app.tasks = data.tasks;
+		app.showTasks(() => api.allTasks()).then((data) => {
+			if (!data) return;
 			truncated = data.truncated;
 			loaded = true;
 		});

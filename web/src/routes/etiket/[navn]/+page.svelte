@@ -21,11 +21,8 @@
 		const label = name;
 		if (!label) return;
 		loaded = false;
-		api
-			.previewFilter(`@${label}`)
-			.then((result) => {
-				app.tasks = result?.tasks ?? [];
-			})
+		app
+			.showTasks(() => api.previewFilter(`@${label}`), (result) => result?.tasks)
 			.catch(() => {
 				app.tasks = [];
 			})

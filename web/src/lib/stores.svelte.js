@@ -523,6 +523,7 @@ class AppState {
 				this.upsert(task);
 				break;
 			case 'task.deleted':
+				this.#changes++;
 				this.tasks = this.tasks.filter((t) => t.id !== task?.id);
 				this.refreshCounts();
 				break;
@@ -561,6 +562,42 @@ class AppState {
 
 	// --- tasks ------------------------------------------------------------------
 
+	/** Which request for the list is the newest, and how often a row has changed. */
+	#asked = 0;
+	#changes = 0;
+
+	/**
+	 * Fills the list a page is showing. **The only way an answer from the server gets
+	 * into it**, because every page shares the one list and an answer can be late.
+	 *
+	 * Two ways to be late. The page that asked is gone: the answer for I dag arrived
+	 * after somebody had opened a project, replaced the project's tasks with its own,
+	 * and the project looked empty until it was opened again. Only the newest request
+	 * may write. And the answer can be older than something done while it was on its
+	 * way — a task added in that moment was wiped off the screen — so then the
+	 * question is asked again.
+	 *
+	 * Answers null when another request has taken over; the caller has nothing to
+	 * show then, and a failure is nobody's any more either.
+	 */
+	async showTasks(ask, pick = (data) => data.tasks) {
+		const turn = ++this.#asked;
+		for (let again = 2; ; again--) {
+			const changes = this.#changes;
+			let data;
+			try {
+				data = await ask();
+			} catch (e) {
+				if (turn !== this.#asked) return null;
+				throw e;
+			}
+			if (turn !== this.#asked) return null;
+			if (changes !== this.#changes && again > 0) continue;
+			this.tasks = pick(data) ?? [];
+			return data;
+		}
+	}
+
 	/**
 	 * Loads a slice of tasks into the store.
 	 *
@@ -583,14 +620,10 @@ class AppState {
 			// på 404'eren og nåede aldrig at skrive, så løkken var skjult bag en
 			// fejl.
 			if (this.tasks.length) this.tasks = [];
-			return this.tasks;
+			return;
 		}
-		const { tasks } = await api.listTasks({
-			completed: completedView.shown ? 'include' : undefined,
-			...params
-		});
-		this.tasks = tasks;
-		return tasks;
+		const query = { completed: completedView.shown ? 'include' : undefined, ...params };
+		await this.showTasks(() => api.listTasks(query));
 	}
 
 	/**
@@ -615,6 +648,7 @@ class AppState {
 		const before = this.tasks.find((t) => t.id === id)?.labels ?? [];
 		if ((next?.labels ?? []).join() !== before.join()) this.labelsChanged++;
 
+		this.#changes++;
 		this.tasks = this.tasks.map((t) => (t.id === id ? next : t));
 	}
 
@@ -640,6 +674,7 @@ class AppState {
 			return;
 		}
 		if (task.labels?.length) this.labelsChanged++;
+		this.#changes++;
 		this.tasks = [...this.tasks, task];
 	}
 
@@ -812,9 +847,12 @@ class AppState {
 
 	async remove(id) {
 		const previous = [...this.tasks];
+		this.#changes++;
 		this.tasks = this.tasks.filter((t) => t.id !== id);
 		try {
 			await api.deleteTask(id);
+			// Counted again: a list asked for in between still has it.
+			this.#changes++;
 			this.refreshCounts();
 		} catch (e) {
 			this.tasks = previous;

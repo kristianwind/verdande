@@ -18,15 +18,15 @@
 		if (!filterID) return;
 
 		error = '';
-		api
-			.listFilters()
-			.then(({ filters }) => {
-				filter = filters.find((f) => f.id === filterID) ?? null;
-				return api.runFilter(filterID);
-			})
-			.then((result) => {
-				app.tasks = result?.tasks ?? [];
-			})
+		app
+			.showTasks(
+				async () => {
+					const { filters } = await api.listFilters();
+					if (filterID === id) filter = filters.find((f) => f.id === filterID) ?? null;
+					return api.runFilter(filterID);
+				},
+				(result) => result?.tasks
+			)
 			.catch((e) => {
 				error = e.fields?.query ?? t('view.filterFailed');
 				app.tasks = [];
