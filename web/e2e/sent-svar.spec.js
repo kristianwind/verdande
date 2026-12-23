@@ -11,14 +11,28 @@ import { test, expect } from '@playwright/test';
 const vent = (ms) => new Promise((faerdig) => setTimeout(faerdig, ms));
 const menu = (page) => page.getByRole('navigation', { name: 'Hovedmenu' });
 
+// Databasen er fælles for alle prøver, og de næste leder efter »I dag« i menuen og efter
+// den første opgave på siden. Det, der bliver lavet her, tages derfor væk igen, også når
+// en prøve fejler.
+const lavet = [];
+test.afterEach(async ({ page }) => {
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
+	for (const sti of lavet.splice(0)) {
+		expect((await page.request.delete(sti)).ok(), sti).toBe(true);
+	}
+});
+
 async function nytProjekt(page, name) {
 	const res = await page.request.post('/api/v1/projects', { data: { name } });
-	return (await res.json()).id;
+	const { id } = await res.json();
+	lavet.push(`/api/v1/projects/${id}`);
+	return id;
 }
 
 async function nyOpgave(page, text, project_id) {
 	const res = await page.request.post('/api/v1/tasks/quick-add', { data: { text, project_id } });
 	expect(res.status()).toBe(201);
+	return (await res.json()).id;
 }
 
 /** Holder svarene på en adresse tilbage, til prøven slipper dem. */
@@ -38,12 +52,12 @@ async function holdTilbage(page, adresse) {
 }
 
 test('et sent svar til I dag tømmer ikke det projekt, man har åbnet', async ({ page }) => {
-	const id = await nytProjekt(page, 'Sent svar fra i dag');
+	const id = await nytProjekt(page, 'Sent svar');
 	await nyOpgave(page, 'Skifte kodeord i morgen kl 11 mind mig', id);
 
 	const idag = await holdTilbage(page, /\/api\/v1\/today/);
 	await page.goto('/');
-	await menu(page).getByRole('link', { name: 'Sent svar fra i dag' }).click();
+	await menu(page).getByRole('link', { name: 'Sent svar' }).click();
 	const opgave = page.getByRole('main').getByText('Skifte kodeord');
 	await expect(opgave).toBeVisible();
 
@@ -83,7 +97,8 @@ test('en opgave skrevet, før I dag er hentet, bliver stående', async ({ page }
 	const indbakke = (await (await page.request.get('/api/v1/projects')).json()).projects.find(
 		(p) => p.is_inbox
 	);
-	await nyOpgave(page, 'skrevet imens i dag', indbakke.id);
+	const id = await nyOpgave(page, 'skrevet imens i dag', indbakke.id);
+	lavet.push(`/api/v1/tasks/${id}`);
 	const opgave = page.getByRole('main').getByText('skrevet imens');
 	await expect(opgave).toBeVisible();
 
