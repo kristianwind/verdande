@@ -772,8 +772,11 @@ paths:
         - name: completed
           in: query
           schema: { type: string, enum: [include, only] }
-          description: Omitted, only open tasks are returned.
-        - { name: limit, in: query, schema: { type: integer } }
+          description: >-
+            Omitted, only open tasks are returned. With `include`, the open ones come
+            first and the finished after them, so a limit never leaves out an open task
+            in favour of a finished one.
+        - { name: limit, in: query, schema: { type: integer, default: 2000, maximum: 2000 } }
       responses:
         "200": { $ref: "#/components/responses/TaskList" }
     post:

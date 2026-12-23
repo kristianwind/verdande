@@ -95,6 +95,9 @@ type TaskFilter struct {
 	IncludeCompleted bool
 	// CompletedOnly powers the "completed" view and the activity log.
 	CompletedOnly bool
+	// OpenFirst puts what is left to do ahead of what is finished, so that a Limit
+	// cuts off old history and never a task somebody has yet to do.
+	OpenFirst bool
 
 	Search string
 	// FilterSQL is a compiled saved-filter expression: a WHERE fragment over `t`
@@ -414,7 +417,13 @@ func order(f TaskFilter) string {
 	// place by the clock, with nothing to run. Compared as an integer, or the TEXT
 	// strftime returns would sort under every number.
 	snoozed := "(CASE WHEN t.snoozed_until > CAST(strftime('%s','now') AS INTEGER) THEN 1 ELSE 0 END)"
-	return snoozed + ", t.due_date IS NULL, t.due_date, t.priority, t.sort_order, t.created_at"
+	plan := snoozed + ", t.due_date IS NULL, t.due_date, t.priority, t.sort_order, t.created_at"
+	if f.OpenFirst {
+		// NULL sorts first, so the open ones come before any finished one and are
+		// equal among themselves; the finished follow, the latest first.
+		return "-t.completed_at, " + plan
+	}
+	return plan
 }
 
 // SnoozeTask parks a task until a moment, or wakes it when until is nil. Only the

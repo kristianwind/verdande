@@ -89,8 +89,13 @@ func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
 		DueBefore:        q.Get("due_before"),
 		DueFrom:          q.Get("due_from"),
 		LabelID:          q.Get("label_id"),
-		Limit:            parseLimit(q.Get("limit"), 200, 500),
+		// Every open task, unless the caller wants fewer. This was 200, and a longer
+		// project lost its last tasks without a word.
+		Limit: parseLimit(q.Get("limit"), allTasksCap, allTasksCap),
 	}
+	// The sub-tasks of one task stay as they were put, finished or not: they are a
+	// checklist, and there are never enough of them to be cut off.
+	f.OpenFirst = f.IncludeCompleted && f.ParentID == ""
 	if v := q.Get("project_id"); v != "" {
 		f.ProjectIDs = []string{v}
 	}
