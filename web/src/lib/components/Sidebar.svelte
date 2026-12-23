@@ -78,6 +78,9 @@
 
 	let filters = $state([]);
 	let labels = $state([]);
+	// Only the ones on a task. The heading keys on this too: over a list with
+	// nothing to draw it stood alone at the bottom, looking like a folded section.
+	let usedLabels = $derived(labels.filter((l) => l.task_count > 0));
 
 	// Reads app.labelsChanged so the effect re-runs when a label is created,
 	// renamed or deleted anywhere — including in another tab, or by Claude
@@ -770,10 +773,24 @@
 		the proof that they drift otherwise — it grew a fold, a colour and two
 		actions while these stayed plain text.
 
-		The whole heading is the target, and the icon is the mark: no arrow beside it.
-		At this size an extra glyph is clutter, and the name is where the eye already
-		is.
+		The whole heading is the target.
 	-->
+	<!-- The arrow at the end of a heading. It shows under the pointer, and stays
+	     while the heading is folded: a folded one with nothing beside it cannot be
+	     told from an empty one. -->
+	{#snippet chevron(folded)}
+		<svg class="chevron" class:folded viewBox="0 0 16 16" aria-hidden="true">
+			<path
+				d="M3.8 6L8 10.2 12.2 6"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="1.6"
+				stroke-linecap="round"
+				stroke-linejoin="round"
+			/>
+		</svg>
+	{/snippet}
+
 	<!-- One monochrome mark per kind of heading, so a section and a group read as the
 	     same kind of thing — a folder of projects, a funnel of filters, a tag of
 	     labels — instead of one being a faint label and the other a coloured dot. -->
@@ -833,17 +850,16 @@
 	{/snippet}
 
 	{#snippet foldHeading(key, label)}
-		<!-- No chevron: a system section has no page and nothing to rename, so the
-		     whole heading is one button that folds it. The icon and the bold name are
-		     the whole control — an arrow beside them was only ever saying "clickable"
-		     twice. -->
+		<!-- A system section has no page and nothing to rename, so the whole heading is
+		     one button that folds it. -->
 		<h2 class="fold">
 			<button
 				onclick={() => app.toggleSection(key)}
 				aria-expanded={!app.sectionCollapsed(key)}
 			>
 				{@render sectionIcon(key)}
-				{label}
+				<span class="label">{label}</span>
+				{@render chevron(app.sectionCollapsed(key))}
 			</button>
 		</h2>
 	{/snippet}
@@ -950,6 +966,7 @@
 					class:drop-above={overId === group.id && !overBelow}
 					class:drop-below={overId === group.id && overBelow}
 					class:dragging={draggingGroup === group.id}
+					class:active={current === `/gruppe/${group.id}`}
 					draggable={renamingGroup !== group.id}
 					ondragstart={(e) => onGroupDragStart(e, group)}
 					ondragend={clearDrag}
@@ -1010,13 +1027,11 @@
 							</div>
 						</form>
 					{:else}
-						<!-- No chevron: the folder icon itself folds the group, and the name
-						     beside it opens the group's own page. Two intentions, two targets,
-						     but no arrow to clutter the rail — the icon a section carries is
-						     the same one that folds it here. The button sits inside the
-						     heading, not around it: a group *is* a heading, and wrapping an h2
-						     in a button both invalidates the markup and takes the heading from
-						     a screen reader. -->
+						<!-- The folder icon folds the group, and the name beside it opens the
+						     group's own page: two intentions, two targets. The button sits inside
+						     the heading's row, not around it: a group *is* a heading, and wrapping
+						     an h2 in a button both invalidates the markup and takes the heading
+						     from a screen reader. -->
 						<button
 							class="fold-icon"
 							onclick={() => app.toggleGroup(group.id)}
@@ -1049,7 +1064,18 @@
 								{group.name}
 							</a>
 						</h2>
-						<span class="count">{inside.length}</span>
+						<!-- The same fold once more for the pointer, where the arrow is. Out of the
+						     tab order and the accessibility tree, because the icon is already
+						     there under the same name. No number here: it counted projects, in a
+						     column where every other number counts tasks. -->
+						<button
+							class="fold-arrow"
+							tabindex="-1"
+							aria-hidden="true"
+							onclick={() => app.toggleGroup(group.id)}
+						>
+							{@render chevron(group.collapsed)}
+						</button>
 					{/if}
 				</div>
 
@@ -1093,11 +1119,11 @@
 			</div>
 		{/if}
 
-		{#if labels.length}
+		{#if usedLabels.length}
 			<div class="group">
 				<div class="group-head">{@render foldHeading('labels', t('sidebar.labels'))}</div>
 				{#if !app.sectionCollapsed('labels')}
-					{#each labels.filter((l) => l.task_count > 0) as label (label.id)}
+					{#each usedLabels as label (label.id)}
 						<a
 							href="/etiket/{encodeURIComponent(label.name)}"
 							class:active={current === `/etiket/${encodeURIComponent(label.name)}`}
@@ -1113,33 +1139,35 @@
 		{/if}
 
 		<div class="foot">
-			<a
-				href="/indstillinger"
-				class="settings"
-				class:active={current.startsWith('/indstillinger')}
-				onclick={onnavigate}
-			>
-				<svg viewBox="0 0 24 24" aria-hidden="true">
-					<circle cx="12" cy="12" r="3" />
-					<path
-						d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09A1.65 1.65 0 008 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06A1.65 1.65 0 004.6 15a1.65 1.65 0 00-1.51-1H3a2 2 0 110-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06A1.65 1.65 0 009 4.6a1.65 1.65 0 001-1.51V3a2 2 0 114 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06A1.65 1.65 0 0019.4 9v0a1.65 1.65 0 001.51 1H21a2 2 0 110 4h-.09a1.65 1.65 0 00-1.51 1z"
-					/>
-				</svg>
-				{t('nav.settings')}
-			</a>
-
 			<!-- A quiet indicator, not an alarm: losing the socket for a moment is
 			     normal, and the app keeps working without it. -->
 			{#if !app.connected}
 				<span class="offline" title={t('nav.offlineHint')}>{t('nav.offline')}</span>
 			{/if}
-			<button class="user" class:confirming={confirmSignOut} onclick={onSignOutClick}>
-				<span class="avatar" style="background: {app.user?.avatar_color}">
-					{app.user?.name?.[0]?.toUpperCase() ?? '?'}
-				</span>
-				<span class="user-name">{confirmSignOut ? t('nav.signOutConfirm') : app.user?.name}</span>
-				<span class="signout">{confirmSignOut ? '' : t('nav.signOut')}</span>
-			</button>
+			<div class="account">
+				<button class="user" class:confirming={confirmSignOut} onclick={onSignOutClick}>
+					<span class="avatar" style="background: {app.user?.avatar_color}">
+						{app.user?.name?.[0]?.toUpperCase() ?? '?'}
+					</span>
+					<span class="user-name">{confirmSignOut ? t('nav.signOutConfirm') : app.user?.name}</span>
+					<span class="signout">{confirmSignOut ? '' : t('nav.signOut')}</span>
+				</button>
+				<a
+					href="/indstillinger"
+					class="settings"
+					class:active={current.startsWith('/indstillinger')}
+					onclick={onnavigate}
+					aria-label={t('nav.settings')}
+					title={t('nav.settings')}
+				>
+					<svg viewBox="0 0 24 24" aria-hidden="true">
+						<circle cx="12" cy="12" r="3" />
+						<path
+							d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09A1.65 1.65 0 008 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06A1.65 1.65 0 004.6 15a1.65 1.65 0 00-1.51-1H3a2 2 0 110-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06A1.65 1.65 0 009 4.6a1.65 1.65 0 001-1.51V3a2 2 0 114 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06A1.65 1.65 0 0019.4 9v0a1.65 1.65 0 001.51 1H21a2 2 0 110 4h-.09a1.65 1.65 0 00-1.51 1z"
+						/>
+					</svg>
+				</a>
+			</div>
 		</div>
 	</div>
 	<!-- Also a slider for the keyboard: arrow keys move it, and Home puts it back.
@@ -1169,6 +1197,9 @@
 
 <style>
 	.sidebar {
+		/* One height for every row, headings included. */
+		--row-pad: 5px;
+		--row-line: 1.35;
 		width: var(--sidebar-width);
 		flex: none;
 		display: flex;
@@ -1201,7 +1232,9 @@
 		overflow-y: auto;
 		display: flex;
 		flex-direction: column;
-		gap: var(--s5);
+		/* The air sits between the groups and not under their headings: a heading as
+		   far from its own rows as from the group above belongs to neither. */
+		gap: 14px;
 		/* The sidebar is padded, so the scrollbar sat a pad-width inside the edge and
 		   read as floating in the middle. Pull the scroller out to the border and pad
 		   the content back, so the bar sits against the edge where a scrollbar
@@ -1272,6 +1305,11 @@
 		/* The drawer has a fixed width and no room to drag against. */
 		.resize {
 			display: none;
+		}
+
+		/* A finger is wider than a pointer. */
+		.sidebar {
+			--row-pad: 7px;
 		}
 	}
 
@@ -1437,7 +1475,7 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		padding: 0 var(--s2) var(--s2);
+		padding: 0 var(--s2);
 	}
 
 	/* The Projekter heading holds the only way to add a project or a group, so it
@@ -1447,28 +1485,57 @@
 		position: sticky;
 		top: 0;
 		z-index: 3;
-		padding-top: var(--s2);
 		background: var(--surface-sunken);
 	}
 
-	/* Every heading — the system sections and the user's groups — reads the same: a
-	   mark, then a small quiet name. Smaller than the rows under it and in the faint
-	   ink, because it names a group of places rather than being one. */
+	/* Every heading — the system sections and the user's groups — is a row of the
+	   menu like the ones under it: same size, same height, the mark in the same
+	   column. The weight is what says it leads. */
 	h2 {
-		font-size: calc(var(--menu-size) * 0.87);
+		font-size: var(--menu-size);
 		font-weight: 600;
+		line-height: var(--row-line);
 		letter-spacing: 0;
-		color: var(--heading-ink, var(--ink-faint));
+		color: var(--heading-ink, var(--ink));
 	}
 
-	/* The heading's mark, in the muted ink so the bold name still leads. Sized and
-	   nudged like a row's own mark, so the icons line up down the sidebar. */
+	/* As wide as a view's square, so names start at one edge down the whole menu.
+	   Muted, so the bold name still leads. */
 	.head-icon {
-		width: 14px;
-		height: 14px;
-		margin: 0 2px;
+		width: 18px;
+		height: 18px;
 		flex: none;
 		color: var(--ink-faint);
+	}
+
+	.chevron {
+		width: 14px;
+		height: 14px;
+		margin-left: auto;
+		flex: none;
+		color: var(--ink-faint);
+		opacity: 0;
+		transition:
+			opacity var(--fast) var(--ease),
+			transform var(--fast) var(--ease);
+	}
+
+	.chevron.folded {
+		transform: rotate(-90deg);
+	}
+
+	.chevron.folded,
+	.group-head:hover .chevron,
+	.fold button:focus-visible .chevron,
+	.fold-icon:focus-visible ~ .fold-arrow .chevron {
+		opacity: 1;
+	}
+
+	/* Nothing hovers on a phone, so there the arrow is simply there. */
+	@media (hover: none) {
+		.chevron {
+			opacity: 1;
+		}
 	}
 
 	/* Only the square icon buttons — "+" and the folder — and asked for by class
@@ -1505,14 +1572,25 @@
 
 	/* --- groups ------------------------------------------------------------- */
 
-	.folder {
-		margin-top: calc(var(--s3) * -1);
-	}
-
 	.folder-head {
 		position: relative;
-		gap: var(--s1);
+		gap: 10px;
 		border-radius: var(--radius);
+	}
+
+	/* The whole row answers, as a project's does — not just the name in it. */
+	.folder-head:hover {
+		background: var(--nav-hover-bg);
+	}
+
+	.folder-head.active {
+		background: var(--nav-active-bg);
+	}
+
+	.folder-head.active h2,
+	.folder-head.active .head-icon,
+	.folder-head.active .chevron {
+		color: var(--nav-active-ink, var(--ink));
 	}
 
 	.folder-head.dragging {
@@ -1554,27 +1632,33 @@
 		min-width: 0;
 	}
 
-	/* The folder icon is the fold toggle now — no chevron beside it. A bare icon
-	   button the size of the icon it holds: the name next to it opens the group's
-	   page, this folds it, and neither wears an arrow to say so. */
-	.fold-icon {
+	/* Bare buttons the size of the mark they hold: no field behind them. */
+	.fold-icon,
+	.fold-arrow {
 		flex: none;
 		display: grid;
 		place-items: center;
 		color: inherit;
 	}
 
-	.fold-icon:hover {
+	.fold-icon:hover .head-icon,
+	.fold-arrow:hover .chevron {
 		color: var(--ink);
+	}
+
+	.folder-head.active .fold-icon:hover .head-icon,
+	.folder-head.active .fold-arrow:hover .chevron {
+		color: var(--nav-active-ink, var(--ink));
 	}
 
 	.fold a,
 	.fold button {
 		display: flex;
 		align-items: center;
-		gap: var(--s1);
+		gap: 10px;
 		width: 100%;
 		min-width: 0;
+		padding: var(--row-pad) 0;
 		font: inherit;
 		letter-spacing: inherit;
 		text-transform: inherit;
@@ -1584,38 +1668,25 @@
 		white-space: nowrap;
 	}
 
-	.fold a:hover,
-	.fold button:hover {
-		color: var(--ink);
-	}
-
 	.fold a {
 		text-decoration: none;
 	}
 
-	/* Hidden until the heading is hovered, like the section actions on a project
-	   page: two buttons permanently beside a label stop it reading as a label. */
-	.folder-head .count {
-		margin-left: auto;
+	.fold a:hover {
+		background: none;
+	}
+
+	.label {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 
 	/* Without min-width a flex item refuses to shrink below its content, so a long
-	   group name pushed the count off the row instead of ending in an ellipsis. */
+	   group name pushed the arrow off the row instead of ending in an ellipsis. */
 	.folder-head h2 {
 		min-width: 0;
 		flex: 1;
-	}
-
-	/* No left padding of its own: the row already has the same padding as a project
-	   row, and the anchor's would be added on top — which is where the last eight
-	   pixels of the old indent were hiding. Vertical padding stays, so the heading
-	   keeps its height. */
-	.folder-head h2 a {
-		display: flex;
-		align-items: center;
-		gap: var(--s2);
-		min-width: 0;
-		padding: var(--s2) 0;
 	}
 
 	.folder-head h2 a :global(*:last-child),
@@ -1648,6 +1719,7 @@
 		gap: var(--s2);
 		width: 100%;
 		min-width: 0;
+		padding: var(--s1) 0;
 	}
 
 	.swatches {
@@ -1690,12 +1762,13 @@
 		display: flex;
 		align-items: center;
 		gap: 10px;
-		padding: 5px var(--s2);
+		padding: var(--row-pad) var(--s2);
 		border-radius: var(--radius);
 		color: var(--ink);
 		text-decoration: none;
 		/* Its own size: Settings → Appearance. */
 		font-size: var(--menu-size);
+		line-height: var(--row-line);
 		font-weight: 400;
 		transition:
 			background var(--fast) var(--ease),
@@ -1799,17 +1872,36 @@
 
 	.foot {
 		margin-top: auto;
-		padding-top: var(--s4);
+		padding-top: var(--s2);
 		border-top: 1px solid var(--line);
 		display: flex;
 		flex-direction: column;
-		gap: var(--s2);
+		gap: var(--s1);
+	}
+
+	/* Who you are, and the gear beside it: one row rather than two. */
+	.account {
+		display: flex;
+		align-items: center;
+		gap: var(--s1);
+	}
+
+	.settings {
+		flex: none;
+		justify-content: center;
+		width: 38px;
+		height: 38px;
+		padding: 0;
+		color: var(--ink-muted);
+	}
+
+	.settings:not(.active):hover {
+		color: var(--ink);
 	}
 
 	.settings svg {
-		width: 16px;
-		height: 16px;
-		margin: 0 1px;
+		width: 18px;
+		height: 18px;
 		flex: none;
 		fill: none;
 		stroke: currentColor;
@@ -1832,7 +1924,8 @@
 		border-radius: var(--radius);
 		font-size: var(--text-sm);
 		color: var(--ink-muted);
-		width: 100%;
+		flex: 1;
+		min-width: 0;
 	}
 
 	.user:hover {

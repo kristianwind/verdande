@@ -645,7 +645,7 @@ test('en projektgruppe kan foldes, fyldes og slettes uden at tage projekterne me
 
 	// The name is a link to the group's own page; the folder icon beside it is a
 	// separate button that folds. Two intentions, two targets — the single one they
-	// used to share could only ever serve the smaller, and neither wears an arrow.
+	// used to share could only ever serve the smaller.
 	//
 	// `exact` on the link, because a group's name is a user-chosen word that can
 	// turn up inside another control's name, and Playwright matches an accessible
@@ -673,15 +673,15 @@ test('en projektgruppe kan foldes, fyldes og slettes uden at tage projekterne me
 			clipped: link.scrollWidth > link.clientWidth + 1,
 			left: name.left,
 			right: link.getBoundingClientRect().right,
-			count: el.querySelector('.count')?.getBoundingClientRect().left ?? Infinity
+			arrow: el.querySelector('.fold-arrow').getBoundingClientRect().left
 		};
 	});
 
 	expect(shape.clipped, 'gruppens navn bliver klippet').toBe(false);
-	expect(shape.count, 'navnet og tallet overlapper').toBeGreaterThanOrEqual(shape.right);
+	expect(shape.arrow, 'navnet og pilen overlapper').toBeGreaterThanOrEqual(shape.right);
 
 	// A group is a heading, not a project row: it belongs to the same tier as
-	// "Projekter" and the other system sections — icon, bold name, no arrow — and
+	// "Projekter" and the other system sections — icon, bold name — and
 	// starts where they start, not where the projects filed under it do. Measured
 	// icon to icon, the one mark both headings share.
 	const sectionLeft = await sidebar
@@ -713,8 +713,7 @@ test('en projektgruppe kan foldes, fyldes og slettes uden at tage projekterne me
 		'false'
 	);
 
-	// The fold control is the bare folder icon now — no chevron, and no --surface
-	// field behind it, so a folded group leaves no pale square beside its name on
+	// The fold control is the bare folder icon, with no --surface field behind it, so a folded group leaves no pale square beside its name on
 	// the sunken bar.
 	const foldBg = await sidebar
 		.locator('.folder-head .fold-icon')
@@ -1840,7 +1839,7 @@ test('en gruppe er en side med sine projekter, en beskrivelse og filer', async (
 	await expect(page.getByText('bestil stål', { exact: true })).toBeVisible();
 
 	// Into the group, then onto its page — which is what the heading is a link to
-	// now. The chevron beside it still folds; they are two intentions and the old
+	// now. The icon beside it still folds; they are two intentions and the old
 	// single target could only serve the smaller one.
 	//
 	// The drop is retried until the project actually nests under the group: a native
