@@ -79,6 +79,7 @@
 			api.notes({ project: id }).catch(() => ({ notes: [] })),
 			api.notesLinking('project', name).catch(() => ({ notes: [] }))
 		]).then(([filed, mentioned]) => {
+			if (project?.id !== id) return;
 			const seen = new Set();
 			notes = [...(filed.notes ?? []), ...(mentioned.notes ?? [])].filter((n) => {
 				if (seen.has(n.id)) return false;
@@ -103,10 +104,13 @@
 				app.notesOnly ? Promise.resolve({ sections: [] }) : api.listSections(projectId),
 				app.loadTasks({ project_id: projectId })
 			]);
+			// Another project has been opened since; this answer is about the last one.
+			if (projectId !== id) return;
 			project = p;
 			sections = s.sections;
 			status = 'ready';
 		} catch (e) {
+			if (projectId !== id) return;
 			project = null;
 			// 404 is the app's answer for both "no such project" and "not yours" —
 			// deliberately, so probing ids teaches nothing. Anything else is the

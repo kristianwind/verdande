@@ -18,11 +18,16 @@
 
 	$effect(() => {
 		connectivity.restored; // Loaded again when the server is back.
-		api.delegated().then((data) => {
-			people = data.people;
-			app.tasks = data.people.flatMap((p) => p.tasks);
-			loaded = true;
-		});
+		app
+			.showTasks(
+				() => api.delegated(),
+				(data) => data.people.flatMap((p) => p.tasks)
+			)
+			.then((data) => {
+				if (!data) return;
+				people = data.people;
+				loaded = true;
+			});
 	});
 
 	// Read back out of the store, so a task that is closed or reassigned from the

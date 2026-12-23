@@ -31,10 +31,15 @@
 	$effect(() => {
 		connectivity.restored; // Loaded again when the server is back.
 		if (upcomingView.mode !== 'list') return;
-		api.upcoming(upcomingView.days).then((data) => {
-			days = data.days;
-			app.tasks = data.days.flatMap((d) => d.tasks);
-		});
+		const horizon = upcomingView.days;
+		app
+			.showTasks(
+				() => api.upcoming(horizon),
+				(data) => data.days.flatMap((d) => d.tasks)
+			)
+			.then((data) => {
+				if (data) days = data.days;
+			});
 	});
 
 	/**
