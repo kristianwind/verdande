@@ -48,6 +48,14 @@ function inOrder(tasks, now) {
 	);
 }
 
+/** `OpenFirst` in store/tasks.go: a limit cuts off history, not what is left to do. */
+const openFirst = (tasks, now) =>
+	inOrder(tasks, now).sort((a, b) =>
+		a.completed && b.completed
+			? at(b.completed_at) - at(a.completed_at)
+			: Number(a.completed) - Number(b.completed)
+	);
+
 const newestDone = (tasks) =>
 	[...tasks].sort(
 		(a, b) => at(b.completed_at) - at(a.completed_at) || compare(b.id, a.id)
@@ -137,7 +145,7 @@ class View {
 		const test = compileFilter(query, { ...this, people, day: (n) => this.day(n) });
 		const finished = /completed|færdig|afsluttet/i.test(query);
 		return {
-			tasks: inOrder(
+			tasks: openFirst(
 				this.copy.tasks.filter((t) => (finished || !t.completed) && test(t)),
 				this.now
 			)
@@ -226,9 +234,9 @@ const ROUTES = {
 	filters: (v) => ({ filters: v.filters }),
 	'filters/:id/tasks': (v, q, [, id]) => {
 		const filter = v.filters.find((f) => f.id === id);
-		return filter && v.filtered(filter.query, limit(q.get('limit'), 200, 500));
+		return filter && v.filtered(filter.query, limit(q.get('limit'), ALL_TASKS, ALL_TASKS));
 	},
-	'filters/preview': (v, q) => v.filtered(q.get('query') ?? '', limit(q.get('limit'), 200, 500)),
+	'filters/preview': (v, q) => v.filtered(q.get('query') ?? '', limit(q.get('limit'), ALL_TASKS, ALL_TASKS)),
 
 	today: (v) => {
 		const date = v.day();
@@ -253,7 +261,7 @@ const ROUTES = {
 	delegated: (v, q) => {
 		const tasks = v
 			.open((t) => t.assignee_id && t.assignee_id !== v.me.id)
-			.slice(0, limit(q.get('limit'), 200, 500));
+			.slice(0, limit(q.get('limit'), ALL_TASKS, ALL_TASKS));
 		const ids = [...new Set(tasks.map((t) => t.assignee_id))];
 		const people = ids.map((id) => {
 			const p = v.people.find((x) => x.id === id) ?? { name: 'Ukendt', avatar_color: '#8a8f98' };
@@ -293,8 +301,11 @@ const ROUTES = {
 				found(t)
 		);
 		return {
-			tasks: (state === 'only' ? newestDone(tasks) : inOrder(tasks, v.now))
-				.slice(0, limit(q.get('limit'), 200, 500))
+			tasks: (state === 'only'
+				? newestDone(tasks)
+				: (q.get('parent_id') ? inOrder : openFirst)(tasks, v.now)
+			)
+				.slice(0, limit(q.get('limit'), ALL_TASKS, ALL_TASKS))
 				.map(row)
 		};
 	},

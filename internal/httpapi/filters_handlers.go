@@ -164,7 +164,8 @@ func (s *Server) runQuery(w http.ResponseWriter, r *http.Request, query string) 
 		IncludeCompleted: strings.Contains(strings.ToLower(query), "completed") ||
 			strings.Contains(strings.ToLower(query), "færdig") ||
 			strings.Contains(strings.ToLower(query), "afsluttet"),
-		Limit: parseLimit(r.URL.Query().Get("limit"), 200, 500),
+		OpenFirst: true,
+		Limit:     parseLimit(r.URL.Query().Get("limit"), allTasksCap, allTasksCap),
 	})
 	if err != nil {
 		s.internal(w, r, "run filter", err)

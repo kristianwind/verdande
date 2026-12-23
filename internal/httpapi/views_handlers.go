@@ -144,7 +144,7 @@ func (s *Server) handleDelegated(w http.ResponseWriter, r *http.Request) {
 
 	tasks, err := s.db.ListTasks(r.Context(), user.ID, store.TaskFilter{
 		DelegatedBy: user.ID,
-		Limit:       parseLimit(r.URL.Query().Get("limit"), 200, 500),
+		Limit:       parseLimit(r.URL.Query().Get("limit"), allTasksCap, allTasksCap),
 	})
 	if err != nil {
 		s.internal(w, r, "delegated", err)
@@ -184,7 +184,8 @@ func (s *Server) handleDelegated(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"people": out})
 }
 
-// allTasksCap is how many rows "Alle opgaver" will send. Far above what one
+// allTasksCap is how many rows "Alle opgaver", a project, a filter and "Uddelegeret"
+// will send. Far above what one
 // person has open; it exists so an account with tens of thousands of imported
 // tasks gets a slow page rather than an unbounded response. When it is reached the
 // response says so, because a list that quietly stops is a list that lies about

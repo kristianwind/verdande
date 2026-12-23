@@ -382,6 +382,11 @@
 			const created = await api.quickAdd(text, project.id, sectionId);
 			app.upsert(created);
 		} catch (e) {
+			// What was written comes back, unless something else is being written.
+			if (addingIn === null) {
+				addingIn = sectionId;
+				newInSection = text;
+			}
 			app.toast(humanMessage(e));
 		}
 	}

@@ -2467,3 +2467,64 @@ func TestDefaultAlarmCanBeTurnedOffAgain(t *testing.T) {
 			"a statement about the tasks already written")
 	}
 }
+
+// A list the app shows must not drop open tasks to make room.
+//
+// The project page asked for a list without a limit and was given the first 200
+// rows. With "Vis færdige" on, the finished ones counted, and those with old dates
+// came first: a task was on the screen when it was made, and gone from the project
+// at the next load, with nothing anywhere to say so.
+func TestALongProjectShowsItsNewTasks(t *testing.T) {
+	ts := newTestServer(t)
+	ts.bootstrap(t)
+	_, project := ts.do(t, "POST", "/api/v1/projects", map[string]any{"name": "Lang"})
+	user, err := ts.db.UserByEmail(t.Context(), "kristian@example.dk")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	add := func(content, due string) string {
+		task := &store.Task{
+			ProjectID: project["id"].(string), Content: content, Priority: 4,
+			CreatedBy: user.ID, DueDate: due,
+		}
+		if err := ts.db.CreateTask(t.Context(), task, nil); err != nil {
+			t.Fatal(err)
+		}
+		return task.ID
+	}
+	has := func(query, content string) bool {
+		t.Helper()
+		_, body := ts.do(t, "GET", "/api/v1/tasks?project_id="+project["id"].(string)+query, nil)
+		for _, row := range body["tasks"].([]any) {
+			if row.(map[string]any)["content"] == content {
+				return true
+			}
+		}
+		return false
+	}
+
+	for range 210 {
+		add("gammel", "2025-01-02")
+	}
+	if _, err := ts.db.ExecContext(t.Context(),
+		`UPDATE tasks SET completed_at = 1735800000 WHERE content = 'gammel'`); err != nil {
+		t.Fatal(err)
+	}
+	add("skifte kodeord", userDate(t, 1))
+	if !has("&completed=include", "skifte kodeord") {
+		t.Error("210 finished tasks pushed an open one out of the project")
+	}
+	// Also when somebody asks for few: the open ones are what is left to do.
+	if !has("&completed=include&limit=5", "skifte kodeord") {
+		t.Error("a short list was filled with finished tasks before the open one")
+	}
+
+	for range 210 {
+		add("åben", userDate(t, 0))
+	}
+	add("uden dato", "")
+	if !has("", "skifte kodeord") || !has("", "uden dato") {
+		t.Error("a project with more than 200 open tasks does not show them all")
+	}
+}
