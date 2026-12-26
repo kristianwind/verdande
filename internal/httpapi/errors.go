@@ -98,6 +98,10 @@ const maxBodyBytes = 1 << 20
 // `priorty` becomes "the API accepted my request and ignored half of it", which is
 // discovered much later and by the user rather than by the developer.
 func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
+	return decodeJSONUpTo(w, r, dst, maxBodyBytes)
+}
+
+func decodeJSONUpTo(w http.ResponseWriter, r *http.Request, dst any, most int64) error {
 	if ct := r.Header.Get("Content-Type"); ct != "" {
 		if mt := strings.TrimSpace(strings.Split(ct, ";")[0]); mt != "application/json" {
 			writeError(w, http.StatusUnsupportedMediaType, CodeBadRequest,
@@ -106,7 +110,7 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
 		}
 	}
 
-	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	r.Body = http.MaxBytesReader(w, r.Body, most)
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 

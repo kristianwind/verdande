@@ -280,6 +280,8 @@
 	}
 </script>
 
+<svelte:document onvisibilitychange={() => app.visible(document.visibilityState === 'visible')} />
+
 <svelte:window
 	onclick={onLinkClick} {onkeydown} />
 

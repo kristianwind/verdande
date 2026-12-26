@@ -54,6 +54,11 @@ type Server struct {
 	// many of those as there are mailboxes.
 	syncing sync.Map
 
+	// noteWrite is held from a note is read until it is written again. Two people in
+	// the same note save within the same second all the time, and both would start from
+	// the text as it was. One lock for them all: it is held for a millisecond.
+	noteWrite sync.Mutex
+
 	// Nil when the base URL is not something an authenticator will accept — a bare
 	// hostname with no scheme, say. The endpoints answer 503 rather than the
 	// process refusing to start: passkeys are one way in among three, and an

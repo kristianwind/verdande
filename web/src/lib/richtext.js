@@ -17,6 +17,7 @@
  *     Monotype     → four spaces
  *     Punktliste   → - 
  *     Nummereret   → 1. 
+ *     Afkrydsning  → - [ ] og - [x]
  *     Blokcitat    → > 
  *
  * Bold, italic and strikethrough have Markdown of their own. Underline does not —
@@ -212,7 +213,14 @@ export function markdownToHtml(markdown) {
 			}
 
 			closeItem();
-			out.push(`<li>${inlineToHtml(item[4])}`);
+			// Et punkt med en boks foran. Boksen er punktets tilstand og ikke tekst i det:
+			// den tegnes af stilarket, så markøren aldrig kan stå inde i den.
+			const box = item[2] ? /^\[([ xX])\](?:\s+(.*))?$/.exec(item[4]) : null;
+			out.push(
+				box
+					? `<li class="check" data-done="${box[1] !== ' '}">${inlineToHtml(box[2] ?? '') || '<br>'}`
+					: `<li>${inlineToHtml(item[4])}`
+			);
 			liOpen = true;
 			continue;
 		}
@@ -462,7 +470,10 @@ export function htmlToMarkdown(root) {
 				text = inlineToMarkdown(li).trim();
 			}
 
-			emit(el.tagName === 'UL' ? `${pad}- ${text}` : `${pad}${n++}. ${text}`);
+			const box = li.classList.contains('check')
+				? `[${li.getAttribute('data-done') === 'true' ? 'x' : ' '}] `
+				: '';
+			emit(el.tagName === 'UL' ? `${pad}- ${box}${text}` : `${pad}${n++}. ${text}`);
 			for (const sub of nested) list(sub, depth + 1, emit);
 		}
 	};

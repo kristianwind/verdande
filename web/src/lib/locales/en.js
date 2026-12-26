@@ -65,6 +65,9 @@ export const en = {
 	'notes.inviteNoMail': 'This instance cannot send mail. Pass the link on yourself:',
 	// A mention. `@Name` in a note shares it with the person named — said here,
 	// because it happens without anybody opening the share panel.
+	'notes.syntaxCheck': 'item to tick off',
+	'notes.readOnly': 'Read only',
+	'notes.gone': 'The note was deleted, or is no longer shared with you.',
 	'notes.syntaxPerson': 'a person',
 	'notes.mentionShared': 'The note has been shared with {names}, because you named them.',
 	'notes.shareOwnerOnly': 'Only the owner can share the note.',
@@ -186,6 +189,7 @@ export const en = {
 	'notes.styleBody': 'Body',
 	'notes.styleMono': 'Monospaced',
 	'notes.styleQuote': 'Block quote',
+	'notes.styleCheck': 'Checklist',
 	'notes.styleBullet': 'Bulleted list',
 	'notes.styleNumbered': 'Numbered list',
 	'notes.favourite': 'Make a favourite',

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"archive/zip"
+	"context"
 	"fmt"
 	"io"
 	"mime"
@@ -11,9 +12,11 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/kristianwind/verdande/internal/merge"
 	"github.com/kristianwind/verdande/internal/store"
 )
 
@@ -167,6 +170,7 @@ func (s *Server) handleGetNote(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, CodeNotFound, "no such note")
 		return
 	}
+	n.ReadOnly = !s.mayTouchNote(r, n, store.RoleEditor)
 	writeJSON(w, http.StatusOK, n)
 }
 
@@ -176,6 +180,14 @@ type noteBody struct {
 	ProjectID *string `json:"project_id"`
 	Body      *string `json:"body"`
 	Pinned    *bool   `json:"pinned"`
+
+	// Base is the text Body was written from. With it, what somebody else has written
+	// since is kept and the two are put together; without it Body replaces what is
+	// there, which is what an integration that sends a whole note means.
+	Base *string `json:"base"`
+	// Client is any word the caller likes. It comes back in the note.changed event, so
+	// an open page can tell its own change from everybody else's.
+	Client string `json:"client"`
 }
 
 func (s *Server) handleCreateNote(w http.ResponseWriter, r *http.Request) {
@@ -217,6 +229,7 @@ func (s *Server) handleCreateNote(w http.ResponseWriter, r *http.Request) {
 		s.followLinks(r, n)
 		s.shareWithMentioned(r, n, "")
 	}
+	s.noteChanged(r.Context(), body.Client, n.ID)
 	writeJSON(w, http.StatusCreated, n)
 }
 
@@ -352,9 +365,14 @@ func (s *Server) shareWithMentioned(r *http.Request, n *store.Note, before strin
 
 func (s *Server) handleUpdateNote(w http.ResponseWriter, r *http.Request) {
 	var body noteBody
-	if err := decodeJSON(w, r, &body); err != nil {
+	// Room for the note twice: as it is, and as it was.
+	if err := decodeJSONUpTo(w, r, &body, 2*maxBodyBytes); err != nil {
 		return
 	}
+
+	s.noteWrite.Lock()
+	unlock := sync.OnceFunc(s.noteWrite.Unlock)
+	defer unlock()
 
 	n, err := s.db.Note(r.Context(), chi.URLParam(r, "noteID"))
 	if err != nil {
@@ -366,7 +384,10 @@ func (s *Server) handleUpdateNote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Those who could see it before, too: filed somewhere else, it leaves their list.
+	var could []string
 	if body.ProjectID != nil && *body.ProjectID != n.ProjectID {
+		could = s.noteAudience(r.Context(), n.ID)
 		// Filing a note is the owner's call, not an editor's. A shared editor may
 		// change the text; letting them also move the note would let them file
 		// somebody else's note into a project the owner is not in — and the owner,
@@ -388,6 +409,9 @@ func (s *Server) handleUpdateNote(w http.ResponseWriter, r *http.Request) {
 	before := n.Body
 	if body.Body != nil {
 		n.Body = *body.Body
+		if body.Base != nil {
+			n.Body = merge.Text(*body.Base, before, *body.Body)
+		}
 	}
 	if body.Pinned != nil {
 		n.Pinned = *body.Pinned
@@ -404,6 +428,7 @@ func (s *Server) handleUpdateNote(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, r, "update note", err)
 		return
 	}
+	unlock()
 	// Titlen tæller med: den *er* første linje, så en omskrevet overskrift flytter
 	// det, andres links peger på, uden at et eneste link er rørt.
 	if n.Title != wasTitled || !sameLinks(wasLinking, store.LinksIn(n.Body)) {
@@ -419,7 +444,37 @@ func (s *Server) handleUpdateNote(w http.ResponseWriter, r *http.Request) {
 		mentioned := s.shareWithMentioned(r, n, before)
 		s.notifyNoteChanged(r, n, mentioned)
 	}
+	s.noteChanged(r.Context(), body.Client, n.ID, could...)
 	writeJSON(w, http.StatusOK, n)
+}
+
+// noteAudience is who can see a note, and nobody when that cannot be found out: a
+// change that was saved is not to fail because it could not be announced.
+func (s *Server) noteAudience(ctx context.Context, id string) []string {
+	audience, err := s.db.NoteAudience(ctx, id)
+	if err != nil {
+		s.log.Warn("note audience", "err", err, "note", id)
+	}
+	return audience
+}
+
+// noteChanged tells every open page of everybody who can see the note that it is not
+// what it was. `could` is who could see it before, for a change that takes it away
+// from somebody.
+//
+// The id and nothing else. The page asks for the note, and is told what that person
+// may see now — a text sent out here would be sent on the strength of who could see it
+// a moment ago. To the person's own channel and not the project's, because a note
+// shared with one person belongs to no project.
+func (s *Server) noteChanged(ctx context.Context, client, id string, could ...string) {
+	told := map[string]bool{}
+	for _, userID := range append(s.noteAudience(ctx, id), could...) {
+		if told[userID] {
+			continue
+		}
+		told[userID] = true
+		s.hub.PublishToUser(userID, "note.changed", map[string]string{"id": id, "client": client})
+	}
 }
 
 func sameLinks(a, b []store.NoteLink) bool {
@@ -457,10 +512,12 @@ func (s *Server) handleDeleteNote(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, CodeNotFound, "no such note")
 		return
 	}
+	could := s.noteAudience(r.Context(), n.ID)
 	if err := s.db.DeleteNote(r.Context(), n.ID); err != nil {
 		s.internal(w, r, "delete note", err)
 		return
 	}
+	s.noteChanged(r.Context(), "", n.ID, could...)
 	// En note i papirkurven er ikke længere et udgangspunkt for noget. Det, den tog
 	// med sig, skal derfor heller ikke blive stående hos dem, den blev delt med.
 	s.followLinks(r, n)
@@ -1017,6 +1074,7 @@ func (s *Server) handleNoteBulk(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
+		could := s.noteAudience(r.Context(), id)
 		switch {
 		case req.Delete:
 			err = s.db.DeleteNote(r.Context(), id)
@@ -1030,6 +1088,7 @@ func (s *Server) handleNoteBulk(w http.ResponseWriter, r *http.Request) {
 			s.internal(w, r, "note bulk", err)
 			return
 		}
+		s.noteChanged(r.Context(), "", id, could...)
 		done++
 	}
 

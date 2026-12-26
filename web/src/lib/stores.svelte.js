@@ -411,6 +411,48 @@ class AppState {
 
 	// --- realtime ---------------------------------------------------------------
 
+	#opened = false;
+	#awaySince = 0;
+	#onNotes = new Set();
+
+	/**
+	 * Tells `fn` when a note has changed somewhere else: `{ id, client }`, or null when
+	 * any of them may have, because nobody was listening for a while.
+	 *
+	 * Functions and not a value to watch: two notes can change in the same moment, and
+	 * a value would only ever show the last.
+	 */
+	onNote(fn) {
+		this.#onNotes.add(fn);
+		return () => this.#onNotes.delete(fn);
+	}
+
+	#tellNotes(change) {
+		for (const fn of this.#onNotes) fn(change);
+	}
+
+	/**
+	 * A phone that has been asleep, or a tab that has been away, comes back to a socket
+	 * that may be dead without knowing it. A new one is quicker than finding out.
+	 */
+	visible(is) {
+		if (!is) {
+			this.#awaySince = Date.now();
+			return;
+		}
+		const away = this.#awaySince ? Date.now() - this.#awaySince : 0;
+		this.#awaySince = 0;
+		if (!this.user || away < 30_000) return;
+		const old = this.#socket;
+		if (old && typeof old === 'object') {
+			old.onclose = old.onmessage = null;
+			old.close();
+			this.#socket = null;
+		}
+		this.#reconnectDelay = 1000;
+		this.connect();
+	}
+
 	async connect() {
 		if (this.#socket) return;
 		// Claimed before the await below, so two calls in the same moment cannot
@@ -437,6 +479,8 @@ class AppState {
 			connectivity.check();
 			// Whatever was said while it was closed was said to nobody.
 			sync.soon();
+			if (this.#opened) this.#tellNotes(null);
+			this.#opened = true;
 		};
 		socket.onmessage = (event) => {
 			try {
@@ -513,6 +557,11 @@ class AppState {
 			// har det rigtige svar og listen er tredive rækker.
 			case 'notification.folded':
 				this.loadNotifications();
+				break;
+
+			// Kun id'et. Siden henter selv noten og får det, den person må se.
+			case 'note.changed':
+				this.#tellNotes(event.payload);
 				break;
 
 			case 'task.created':

@@ -68,6 +68,9 @@ export const da = {
 	'notes.inviteNoMail': 'Instansen kan ikke sende post. Giv linket videre selv:',
 	// Omtale. `@Navn` i en note deler den med den, der bliver nævnt — sagt her,
 	// fordi det sker uden at nogen åbner delepanelet.
+	'notes.syntaxCheck': 'punkt til at krydse af',
+	'notes.readOnly': 'Kun læsning',
+	'notes.gone': 'Noten er slettet, eller den er ikke længere delt med dig.',
 	'notes.syntaxPerson': 'en person',
 	'notes.mentionShared': 'Noten er delt med {names}, fordi du nævnte dem.',
 	'notes.shareOwnerOnly': 'Kun ejeren kan dele noten.',
@@ -189,6 +192,7 @@ export const da = {
 	'notes.styleBody': 'Brødtekst',
 	'notes.styleMono': 'Monotype',
 	'notes.styleQuote': 'Blokcitat',
+	'notes.styleCheck': 'Afkrydsningsliste',
 	'notes.styleBullet': 'Punktliste',
 	'notes.styleNumbered': 'Nummereret liste',
 	'notes.favourite': 'Gør til favorit',

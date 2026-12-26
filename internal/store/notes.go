@@ -44,6 +44,11 @@ type Note struct {
 	// Derived per request, so it is never stored and never set by a caller.
 	SharedWithMe bool `json:"shared_with_me,omitempty"`
 
+	// ReadOnly is true when the reader may not write in it. Said with the note, so an
+	// editor can be shut from the start rather than refuse what has been written.
+	// Derived per request, like SharedWithMe.
+	ReadOnly bool `json:"read_only,omitempty"`
+
 	// Owner is who the note belongs to — its created_by — as a name and a colour,
 	// for the chip on a note shared with the reader. Set only when it helps the
 	// list say something; nil the rest of the time.
@@ -194,11 +199,15 @@ func LinksIn(body string) []NoteLink {
 	return out
 }
 
+// A box to tick is not part of what the line says.
+var checkbox = regexp.MustCompile(`^[-*+] \[[ xX]\](?:\s+|$)`)
+
 // firstLine is the title a note gets when it has not been given one. Markdown
 // heading marks are stripped: "# Møde" is titled "Møde", not "# Møde".
 func firstLine(body string) string {
 	for _, line := range strings.Split(body, "\n") {
 		line = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "#"))
+		line = checkbox.ReplaceAllString(line, "")
 		if line != "" {
 			if len([]rune(line)) > 120 {
 				return string([]rune(line)[:120])

@@ -15,7 +15,7 @@
 	import { connectivity } from '$lib/connectivity.svelte.js';
 	import { app } from '$lib/stores.svelte.js';
 	import { page } from '$app/stores';
-	import { onMount, tick, untrack } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
 	import { t, tag } from '$lib/i18n.svelte.js';
 	import { NOTE, startDrag } from '$lib/dnd.js';
@@ -214,6 +214,9 @@
 	// et kald til en model, og de fleste noter er ikke referater.
 	let showActions = $state(false);
 	const ownsSelected = $derived(!!selected && selected.created_by === app.user?.id);
+	// Id'et for sig: noten skiftes ud ved hver gemning, også når en anden har skrevet i
+	// den, og det skal ikke nulstille det panel, man står i.
+	const openId = $derived(selected?.id);
 
 	// Dem, et `@` kan betyde i den åbne note.
 	//
@@ -251,7 +254,7 @@
 	}
 
 	$effect(() => {
-		const id = selected?.id;
+		const id = openId;
 		// Nulstil ved hvert skift, så den forrige notes folk — og den forrige notes
 		// forslag — ikke står et øjeblik under den nye.
 		showActions = false;
@@ -262,7 +265,7 @@
 		shareEmail = '';
 		shareInviteLink = '';
 		sharePick = '';
-		if (!id || selected.created_by !== app.user?.id) return;
+		if (!id || !ownsSelected) return;
 		let alive = true;
 		api
 			.noteShares(id)
@@ -428,6 +431,7 @@
 		if (!ids.length) return;
 		if (change.delete && !confirm(t('notes.deleteMany', { count: ids.length }))) return;
 		try {
+			if (change.delete) for (const id of ids) removed.add(id);
 			await api.noteBulk({ ids, ...change });
 			picked = new Set();
 			if (ids.includes(selectedId)) open(null);
@@ -482,6 +486,25 @@
 
 	/** Skrevet og ikke gemt endnu. */
 	let unsaved = $state(false);
+
+	/** Editoren, til at lægge en ny udgave ind i, når en anden har skrevet. */
+	let pane = $state();
+
+	/**
+	 * Den åbne note, som gemningen ser den: `text` er det, der står i editoren, og
+	 * `base` den udgave, det blev skrevet ud fra.
+	 *
+	 * Serveren får begge og kan derfor se, hvad der er skrevet *her*, og lægge det ind
+	 * i det, en anden har gemt imens. Et objekt for sig og ikke felter på siden, fordi
+	 * en gemning kan være undervejs, efter der er skiftet note.
+	 */
+	let session = null;
+
+	/** Hvem den her fane er. Kommer igen i `note.changed`, så den kan kende sit eget. */
+	const client = Math.random().toString(36).slice(2);
+
+	/** Noter, der er slettet herfra. Det skal der ikke komme besked om. */
+	const removed = new Set();
 	/**
 	 * Den åbne note kom fra kopien på enheden.
 	 *
@@ -493,7 +516,9 @@
 
 	/** Uden net kan en note læses. Det, der allerede er skrevet i den, bliver stående
 	 *  og gemmes, når serveren er tilbage. */
-	let readonly = $derived(fromCopy || (connectivity.out && !unsaved));
+	let readonly = $derived(
+		fromCopy || !!selected?.read_only || (connectivity.out && !unsaved)
+	);
 
 	$effect(() => {
 		showArchive;
@@ -506,27 +531,116 @@
 	});
 
 	/** Serveren er tilbage: gem det, der venter, eller hent den note, der er åben. */
-	async function catchUp() {
-		if (unsaved) return save();
-		const id = selectedId;
-		if (!id || !fromCopy) return;
+	const catchUp = () => (unsaved ? save() : refresh());
+
+	// --- det, andre skriver -----------------------------------------------------------
+
+	/** Der er en nyere udgave, som ikke er hentet, fordi der blev gemt imens. */
+	let stale = false;
+	let later;
+
+	/**
+	 * Henter den åbne note igen og viser den, uden at flytte den, der sidder i den.
+	 *
+	 * Er der skrevet noget herfra, som ikke er gemt, ventes der: gemningen lægger de to
+	 * sammen, og svaret på den er den nye udgave.
+	 */
+	async function refresh() {
+		clearTimeout(later);
+		const s = session;
+		if (!s) return;
+		if (unsaved || saving) {
+			stale = true;
+			return;
+		}
+		stale = false;
 		try {
-			const full = await api.note(id);
-			if (selectedId !== id || connectivity.status !== 'online') return;
-			// Editoren læser sin tekst ind, når noten skifter. Er den ændret, tages den
-			// gamle ned først.
-			if (full.body !== selected?.body) {
-				selected = null;
-				await tick();
-			}
-			selected = full;
-			draft = full.body ?? '';
-			fromCopy = false;
+			const full = await api.note(s.id);
+			// Kopien på enheden kan svare, når serveren ikke gør. Den ved ikke noget nyt.
+			if (s !== session || connectivity.status !== 'online') return;
+			if (unsaved || saving) stale = true;
+			else show(s, full);
 		} catch (e) {
-			// Slettet eller ikke delt længere. Listen er hentet og siger resten.
-			if (e?.status === 404 && selectedId === id) open(null);
+			// Slettet eller ikke delt længere.
+			if (e?.status === 404) gone(s.id);
 		}
 	}
+
+	/** Lægger en udgave fra serveren ind i den åbne note. */
+	function show(s, full) {
+		const body = full.body ?? '';
+		if (body !== s.text && pane && !pane.revise(body)) {
+			// Midt i et tegn. Prøvet igen om lidt.
+			later = setTimeout(refresh, 700);
+			return;
+		}
+		s.base = s.text = draft = body;
+		selected = full;
+		fromCopy = false;
+		inList(full);
+	}
+
+	/**
+	 * Lægger noten ind i sin række. Svarer nej, når den ikke står på listen.
+	 *
+	 * Rækken har uddraget og aldrig kroppen: en krop, der blev liggende dér, ville blive
+	 * åbnet næste gang i stedet for at blive hentet, og så er den gammel.
+	 */
+	function inList(full) {
+		if (!notes.some((n) => n.id === full.id)) return false;
+		const { body, links, ...rest } = full;
+		notes = notes
+			.map((n) =>
+				n.id === full.id
+					? // Nævnt hver for sig, fordi de er udeladt, når de er tomme.
+						{ ...n, project_id: undefined, archived_at: undefined, ...rest, body: '', preview: body ?? '' }
+					: n
+			)
+			.filter((n) => query || n.id !== full.id || !n.archived_at === !showArchive);
+		return true;
+	}
+
+	function gone(id) {
+		notes = notes.filter((n) => n.id !== id);
+		if (selectedId !== id) return;
+		unsaved = false;
+		open(null);
+		if (!removed.has(id)) app.toast(t('notes.gone'));
+	}
+
+	onMount(() => {
+		let reload;
+		const listAgain = () => {
+			clearTimeout(reload);
+			reload = setTimeout(() => load(query, { stay: true }), 300);
+		};
+		const off = app.onNote(async (change) => {
+			// Der har ikke været nogen til at høre efter et stykke tid.
+			if (!change) {
+				listAgain();
+				refresh();
+				return;
+			}
+			if (change.client === client) return;
+			if (change.id === session?.id) return refresh();
+			try {
+				const full = await api.note(change.id);
+				if (connectivity.status === 'online' && !inList(full)) listAgain();
+			} catch (e) {
+				if (e?.status === 404) gone(change.id);
+			}
+		});
+		// Tilbage til fanen eller appen. Er forbindelsen gået i stå imens, er det her, man
+		// ser det, og ét opslag er billigere end at tage fejl.
+		const back = () => document.visibilityState === 'visible' && refresh();
+		document.addEventListener('visibilitychange', back);
+		return () => {
+			off();
+			clearTimeout(reload);
+			clearTimeout(later);
+			document.removeEventListener('visibilitychange', back);
+		};
+	});
 
 	/** Må noten forlades? Spurgt, når det sidste i den ikke kan gemmes herfra. */
 	const mayLeave = () =>
@@ -537,6 +651,7 @@
 			// Browserens egen advarsel: siden lukkes, og her kan der ikke spørges.
 			if (unsaved && connectivity.status !== 'online') nav.cancel();
 		} else if (!mayLeave()) nav.cancel();
+		else if (unsaved && connectivity.status === 'online') save();
 	});
 
 	/**
@@ -615,7 +730,8 @@
 	 */
 	let newest = 0;
 
-	async function load(q) {
+	/** `stay`: hentet igen af sig selv, så den åbne note skal ikke skiftes ud. */
+	async function load(q, { stay = false } = {}) {
 		const mine = ++newest;
 		try {
 			const params = q ? { q } : showArchive ? { archived: '1' } : {};
@@ -625,7 +741,7 @@
 			if (mine !== newest) return;
 			notes = got;
 			status = 'ready';
-			if (selectedId && !notes.some((n) => n.id === selectedId)) open(notes[0] ?? null);
+			if (!stay && selectedId && !notes.some((n) => n.id === selectedId)) open(notes[0] ?? null);
 		} catch (e) {
 			if (mine !== newest) return;
 			status = 'failed';
@@ -656,9 +772,13 @@
 	 */
 	async function open(note, { whole = false } = {}) {
 		if (!mayLeave()) return;
+		// Det sidste, der er skrevet, skal med, også når der skiftes, før pausen er gået.
+		if (unsaved && connectivity.status === 'online') save();
 		clearTimeout(timer);
 		unsaved = false;
 		fromCopy = false;
+		stale = false;
+		session = null;
 		if (!note) {
 			selectedId = null;
 			selected = null;
@@ -674,23 +794,30 @@
 		// sidde med en tom note, der lige havde haft en titel.
 		selectedId = note.id;
 		if (whole || note.body) {
-			selected = note;
-			draft = note.body ?? '';
+			begin(note);
 			return;
 		}
 		selected = null;
 
 		try {
+			// Er den samme note ved at blive gemt, skal det være den gemte, der kommer.
+			await underway.get(note.id);
 			const full = await api.note(note.id);
 			// Kun hvis den stadig er den, der er valgt: skifter man note, mens
 			// hentningen er undervejs, må den forrige ikke lande oven i den nye.
 			if (selectedId !== note.id) return;
 			fromCopy = connectivity.status === 'lost';
-			selected = full;
-			draft = full.body ?? '';
+			begin(full);
 		} catch (e) {
 			app.toast(humanMessage(e));
 		}
+	}
+
+	function begin(note) {
+		const text = note.body ?? '';
+		session = { id: note.id, base: text, text };
+		draft = text;
+		selected = note;
 	}
 
 	/**
@@ -728,7 +855,7 @@
 			// Hegnet om en kodeblok, men ikke koden i den.
 			.replace(/^\s*(```|~~~).*$/gm, '')
 			.replace(/^#{1,6}\s+/gm, '')
-			.replace(/^\s*[-*+]\s+/gm, '')
+			.replace(/^\s*[-*+]\s+(\[[ xX]\](\s+|$))?/gm, '')
 			.replace(/^\s*>\s?/gm, '')
 			.replace(/\*\*([^*]+)\*\*/g, '$1')
 			.replace(/~~([^~]+)~~/g, '$1')
@@ -795,7 +922,7 @@
 
 	async function create() {
 		try {
-			const note = await api.createNote({ body: '' });
+			const note = await api.createNote({ body: '', client });
 			notes = [note, ...notes];
 			// Svaret er hele noten, så den skal ikke hentes igen — se open().
 			// Markøren sættes af editoren selv, når noten er tom — se
@@ -815,34 +942,67 @@
 	 * delay is long enough that a sentence is one save and not twenty.
 	 */
 	function typed() {
+		if (session) session.text = draft;
 		unsaved = true;
 		clearTimeout(timer);
 		timer = setTimeout(save, 700);
 	}
 
-	async function save() {
-		if (!selected) return;
+	/** Gemninger, der er i gang, efter notens id. */
+	const underway = new Map();
+
+	/**
+	 * Én gemning ad gangen for hver note.
+	 *
+	 * Den næste er skrevet oven på den, der er undervejs, og ved først, hvad den er en
+	 * ændring af, når den er landet. To på én gang ville se ud som to, der skrev den
+	 * samme sætning.
+	 */
+	function save() {
 		// Feltet gemmer også, når det forlades. Er der intet nyt i det, er der intet at
-		// sige til, at det ikke kunne lade sig gøre.
-		if (!unsaved && connectivity.status !== 'online') return;
-		const id = selected.id;
-		const body = draft;
+		// gemme — og det, der står, kan være ældre end det, en anden har skrevet.
+		const s = session;
+		if (!s || !unsaved) return;
+		clearTimeout(timer);
+		if (s.waiting) return s.waiting;
+		const before = underway.get(s.id) ?? Promise.resolve();
+		const mine = before.then(() => {
+			s.waiting = null;
+			return send(s);
+		});
+		s.waiting = mine;
+		underway.set(s.id, mine);
+		mine.then(() => underway.get(s.id) === mine && underway.delete(s.id));
+		return mine;
+	}
+
+	async function send(s) {
+		const { id, base, text } = s;
 		saving = true;
 		try {
-			const saved = await api.updateNote(id, { body });
-			if (selectedId === id && draft === body) unsaved = false;
-			// Svaret er hele noten. Rækken viser `preview`, så den skal med — ellers
-			// står linjen tom, indtil siden hentes igen.
-			const forList = { ...saved, preview: saved.body ?? '' };
-			notes = notes.map((n) => (n.id === id ? forList : n));
-			// Only if it is still the one on screen: switching notes mid-save must not
-			// drag the previous one's title back onto this one.
-			if (selected?.id === id) selected = saved;
-			await mentionsShared(id);
+			const saved = await api.updateNote(id, { body: text, base, client });
+			const now = saved.body ?? '';
+			inList(saved);
+			if (s !== session) {
+				s.base = text;
+				return;
+			}
+			if (s.text !== text) {
+				// Der er skrevet videre imens, og det er en ændring af det, der lige blev
+				// sendt. Det, en anden har skrevet, kommer med svaret på den næste.
+				s.base = text;
+				selected = saved;
+			} else {
+				unsaved = false;
+				s.base = text;
+				show(s, saved);
+			}
+			mentionsShared(id);
 		} catch (e) {
 			app.toast(humanMessage(e));
 		} finally {
 			saving = false;
+			if (stale && !unsaved) refresh();
 		}
 	}
 
@@ -890,7 +1050,7 @@
 		// feels broken on a slow connection, and the cost of being wrong is a star.
 		notes = notes.map((n) => (n.id === note.id ? { ...n, pinned } : n));
 		try {
-			await api.updateNote(note.id, { pinned });
+			await api.updateNote(note.id, { pinned, client });
 			await load(query);
 		} catch (e) {
 			notes = notes.map((n) => (n.id === note.id ? { ...n, pinned: !pinned } : n));
@@ -907,8 +1067,8 @@
 		if (!selected) return;
 		const id = selected.id;
 		try {
-			const saved = await api.updateNote(id, { project_id: projectId });
-			notes = notes.map((n) => (n.id === id ? saved : n));
+			const saved = await api.updateNote(id, { project_id: projectId, client });
+			inList(saved);
 			if (selected?.id === id) selected = saved;
 			app.toast(projectId ? t('notes.shared') : t('notes.unshared'));
 		} catch (e) {
@@ -918,6 +1078,7 @@
 
 	async function remove(note) {
 		if (!confirm(t('notes.deleteNote', { name: note.title || t('notes.untitled') }))) return;
+		removed.add(note.id);
 		try {
 			await api.deleteNote(note.id);
 			notes = notes.filter((n) => n.id !== note.id);
@@ -1231,6 +1392,7 @@
 			<button class="back" onclick={() => open(null)}>‹ {t('notes.title')}</button>
 			{#if selected}
 			<NoteEditor
+				bind:this={pane}
 				note={selected}
 				notes={notes}
 				people={mentionable}
@@ -1254,7 +1416,11 @@
 			{/if}
 
 			<footer>
-				<span class="hint">{saving ? t('notes.saving') : t('notes.saved')}</span>
+				<span class="hint">{selected.read_only
+						? t('notes.readOnly')
+						: saving
+							? t('notes.saving')
+							: t('notes.saved')}</span>
 				{#if links.length}
 					<span class="links">
 						{#each links as link}

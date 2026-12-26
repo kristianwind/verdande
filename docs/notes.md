@@ -21,6 +21,7 @@ than by what it once did.
 | Quote | `> ` | |
 | Code block | three backticks, with an optional language | |
 | Bullet and numbered lists | `- ` and `1. `, nested with Tab | |
+| Checklist | `- [ ] ` and `- [x] ` — or type `[ ] ` at the start of a line | ⇧⌘L, and ⇧⌘U ticks |
 | Bold | two asterisks around the words | ⌘B |
 | Italic | one asterisk around the words | ⌘I |
 | Underline | a `u` tag around the words | ⌘U |
@@ -84,6 +85,18 @@ A note belongs to a project, or to nobody.
 - **In a project:** everybody who can read the project can read the note, and an
   editor can change it. Choose it under **Share in** at the foot of the note.
 - **In no project:** yours, and nobody else's.
+
+### Writing in the same note
+
+Open the same note on two screens and each sees what is written on the other, about a
+second after the typing pauses. The cursor stays where it is. A box ticked by one is
+ticked for everybody at once, which makes a shared shopping list work.
+
+Both can write at the same time. What each of you changed is worked out and put
+together, so nobody's save takes the other's words with it. If you both change the
+same words, both versions are kept, side by side, for you to choose from.
+
+Somebody who may only read a note sees the changes come in and cannot type.
 
 There is no folder tree. Projects, groups and labels already exist, are already
 shared and already have roles — a second hierarchy to file things in is one too
