@@ -15,6 +15,7 @@
 	 */
 	import { tick } from 'svelte';
 	import { markdownToHtml, htmlToMarkdown, blockText } from '$lib/richtext.js';
+	import { follow, revise as reviseBlocks } from '$lib/revise.js';
 	import { highlight, guessLanguage } from '$lib/highlight.js';
 	import { t } from '$lib/i18n.svelte.js';
 	import { app } from '$lib/stores.svelte.js';
@@ -145,6 +146,7 @@
 		{ mark: '#', what: 'notes.syntaxProject' },
 		{ mark: '[[', what: 'notes.syntaxNote' },
 		{ mark: '@', what: 'notes.syntaxPerson' },
+		{ mark: '[ ]', what: 'notes.syntaxCheck' },
 		{ mark: '⌘B', what: 'notes.bold' },
 		{ mark: '⌘U', what: 'notes.underline' }
 	];
@@ -179,7 +181,16 @@
 	function setStyle(style) {
 		stylesOpen = false;
 		editor?.focus();
-		if (style.key === 'bullet') return apply('insertUnorderedList');
+		if (style.key === 'check') return toggleChecks();
+		const checks = selectedItems().filter(isCheck);
+		for (const li of checks) setCheck(li, false);
+		if (style.key === 'bullet') {
+			// Fra afkrydsning til punkter: det er allerede en liste, og kommandoen ville
+			// tage den ned.
+			if (!checks.length) return apply('insertUnorderedList');
+			readState();
+			return changed();
+		}
 		if (style.key === 'numbered') return apply('insertOrderedList');
 
 		// formatBlock is unreliable around <pre>. Asked to turn a monospace line back
@@ -444,6 +455,157 @@
 		selection.addRange(caret);
 	}
 
+	// --- afkrydsning ------------------------------------------------------------------
+	//
+	// Et punkt i en almindelig punktliste med en boks foran, som i filen: `- [ ] mælk`.
+	// Boksen er en egenskab ved punktet og tegnes af stilarket. En rigtig knap inde i
+	// teksten ville være et sted, markøren kunne stå, og noget, der kunne slettes halvt.
+
+	const isCheck = (li) => !!li?.classList.contains('check');
+
+	/** Gør et punkt til et med boks, eller til et almindeligt igen. */
+	function setCheck(li, on = true, done = false) {
+		if (on) {
+			li.className = 'check';
+			li.setAttribute('data-done', String(done));
+		} else {
+			li.removeAttribute('class');
+			li.removeAttribute('data-done');
+		}
+	}
+
+	/** Punktets egen tekst, uden de punkter, der ligger under det. */
+	const ownText = (li) =>
+		[...li.childNodes]
+			.filter((n) => !/^(UL|OL)$/.test(n.nodeName))
+			.map((n) => n.textContent)
+			.join('')
+			.trim();
+
+	/** Det punkt, markøren står i. */
+	function currentItem() {
+		const node = window.getSelection()?.anchorNode;
+		const li = (node?.nodeType === Node.TEXT_NODE ? node.parentElement : node)?.closest?.('li');
+		return li && editor?.contains(li) ? li : null;
+	}
+
+	/** De punkter, markeringen rører. */
+	function selectedItems() {
+		const selection = window.getSelection();
+		if (!editor || !selection?.rangeCount) return [];
+		if (selection.isCollapsed) return [currentItem()].filter(Boolean);
+		const range = selection.getRangeAt(0);
+		return [...editor.querySelectorAll('li')].filter(
+			(li) =>
+				range.intersectsNode(li) &&
+				// Ikke det punkt, der kun er med, fordi noget under det er markeret.
+				![...li.querySelectorAll('li')].some((sub) => sub.contains(range.startContainer))
+		);
+	}
+
+	/** Afkrydsningsliste til og fra, for det, der er markeret. */
+	function toggleChecks(done = false) {
+		editor?.focus();
+		const items = selectedItems();
+		if (items.length && items.every(isCheck)) {
+			for (const li of items) setCheck(li, false);
+			return apply('insertUnorderedList');
+		}
+		if (!items.length || items.some((li) => li.parentNode.tagName === 'OL')) {
+			// En overskrift bliver til et punkt og ikke til et punkt med en overskrift i.
+			if (/^H\d$/.test(currentBlock()?.tagName)) document.execCommand('formatBlock', false, 'p');
+			document.execCommand('insertUnorderedList');
+		}
+		for (const li of selectedItems()) if (!isCheck(li)) setCheck(li, true, done);
+		readState();
+		changed();
+	}
+
+	/** Sætter eller fjerner krydset, og gemmer med det samme: det er en handling og ikke
+	 *  en sætning, man er midt i. */
+	function toggleDone(li) {
+		li.setAttribute('data-done', String(li.getAttribute('data-done') !== 'true'));
+		changed();
+		onsave?.();
+	}
+
+	/** Punktet, hvis boks der blev trykket på. Boksen ligger til venstre for teksten. */
+	function boxAt(event) {
+		const li = event.target;
+		if (readonly || !isCheck(li)) return null;
+		return event.clientX < li.getBoundingClientRect().left ? li : null;
+	}
+
+	/**
+	 * Efter retur i et punkt med boks: det næste har også en, og den er tom.
+	 *
+	 * Browseren kopierer punktet, med kryds og det hele. Trykkes der retur foran
+	 * teksten, er det den nye, tomme linje over, der er den nye.
+	 */
+	function splitCheck(from) {
+		const li = currentItem();
+		if (!li || li.parentNode.tagName !== 'UL') return;
+		const above = li.previousElementSibling;
+		if (above && isCheck(above) && !ownText(above) && ownText(li)) {
+			setCheck(above);
+			if (li !== from) setCheck(li, true, from.getAttribute('data-done') === 'true');
+		} else if (li !== from) {
+			setCheck(li);
+		}
+	}
+
+	/** `[ ] ` skrevet først på en linje bliver til en boks. Også `- [ ] `, som den ser ud
+	 *  i en fil. */
+	let boxing = false;
+	function typedBox() {
+		if (boxing) return;
+		const selection = window.getSelection();
+		const node = selection?.anchorNode;
+		if (node?.nodeType !== Node.TEXT_NODE || !selection.isCollapsed) return;
+		const typed = node.data.slice(0, selection.anchorOffset);
+		const box = /^(?:[-*][ \u00a0])?\[([ \u00a0xX]?)\][ \u00a0]$/.exec(typed);
+		if (!box) return;
+		const block = currentItem() ?? currentBlock();
+		if (!block || /^(PRE|BLOCKQUOTE)$/.test(block.tagName) || isCheck(block)) return;
+		if (!block.textContent.startsWith(typed)) return;
+
+		boxing = true;
+		try {
+			const range = document.createRange();
+			range.setStart(node, 0);
+			range.setEnd(node, typed.length);
+			selection.removeAllRanges();
+			selection.addRange(range);
+			document.execCommand('delete');
+			toggleChecks(/x/i.test(box[1]));
+		} finally {
+			boxing = false;
+		}
+	}
+
+	// --- en ny udgave udefra ------------------------------------------------------------
+
+	/** Midt i et tegn, der bygges op af flere tryk. Teksten må ikke røres imens. */
+	let composing = false;
+
+	/**
+	 * Viser noten, som den ser ud nu, når en anden har skrevet i den. Markøren bliver
+	 * stående. Svarer nej, når det ikke kan gøres lige nu.
+	 */
+	export function revise(body) {
+		if (composing || !editor) return false;
+		if (asSource) {
+			const field = wrap.querySelector('textarea');
+			const at = [field.selectionStart, field.selectionEnd].map((o) => follow(o, source, body));
+			source = body;
+			tick().then(() => document.activeElement === field && field.setSelectionRange(...at));
+		}
+		reviseBlocks(editor, body.trim() ? markdownToHtml(body) : '<h1><br></h1>');
+		colourCode();
+		if (suggestions.length) readSuggestions();
+		return true;
+	}
+
 	/** What the caret is standing in, for the toolbar's pressed states. */
 	function readState() {
 		if (!editor) return;
@@ -453,7 +615,9 @@
 				italic: document.queryCommandState('italic'),
 				underline: document.queryCommandState('underline'),
 				strike: document.queryCommandState('strikeThrough'),
-				bullet: document.queryCommandState('insertUnorderedList'),
+				check: isCheck(currentItem()),
+				bullet:
+					document.queryCommandState('insertUnorderedList') && !isCheck(currentItem()),
 				numbered: document.queryCommandState('insertOrderedList'),
 				// Læst af DOM'en og ikke af execCommand: der findes ingen kommando
 				// for kode, hvilket er hele grunden til at knappen er skrevet i
@@ -753,6 +917,12 @@
 	// as it did before. The link is contenteditable="false", so the click is a click
 	// and not a caret landing in the middle of a word.
 	function onEditorClick(event) {
+		const box = boxAt(event);
+		if (box) {
+			event.preventDefault();
+			toggleDone(box);
+			return;
+		}
 		const link = event.target.closest?.('.notelink');
 		if (link) {
 			event.preventDefault();
@@ -1045,7 +1215,9 @@
 			}
 			// After the split, not before it — and with the block the split started from,
 			// because by the time this runs the caret may be two blocks further on.
+			const item = currentItem();
 			setTimeout(() => {
+				if (isCheck(item)) splitCheck(item);
 				keepTitleFirst(block);
 				changed();
 			}, 0);
@@ -1056,7 +1228,14 @@
 		// they behave the same way.
 		if (!(event.metaKey || event.ctrlKey)) return;
 		const key = event.key.toLowerCase();
-		if (key === 'u') {
+		// De samme to som i Apple Noter: lav en afkrydsningsliste, og sæt krydset.
+		if (key === 'l' && event.shiftKey) {
+			event.preventDefault();
+			toggleChecks();
+		} else if (key === 'u' && event.shiftKey && isCheck(currentItem())) {
+			event.preventDefault();
+			toggleDone(currentItem());
+		} else if (key === 'u') {
 			event.preventDefault();
 			apply('underline');
 		} else if (key === 'e') {
@@ -1185,6 +1364,11 @@
 					{/each}
 					<hr />
 					<button
+						class:on={active.check}
+						role="menuitem"
+						onclick={() => setStyle({ key: 'check' })}>☐ {t('notes.styleCheck')}</button
+					>
+					<button
 						class:on={active.bullet}
 						role="menuitem"
 						onclick={() => setStyle({ key: 'bullet' })}>• {t('notes.styleBullet')}</button
@@ -1224,6 +1408,19 @@
 			aria-label={t('notes.code')}
 		>
 			<span class="codemark">&lt;/&gt;</span>
+		</button>
+		<button
+			class="src"
+			class:on={active.check}
+			onclick={() => toggleChecks()}
+			title="{t('notes.styleCheck')} ⇧⌘L"
+			aria-pressed={!!active.check}
+			aria-label={t('notes.styleCheck')}
+		>
+			<svg viewBox="0 0 24 24" aria-hidden="true">
+				<rect x="3" y="3" width="18" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2" />
+				<path d="M7.5 12.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+			</svg>
 		</button>
 
 		<span class="sep" aria-hidden="true"></span>
@@ -1282,7 +1479,13 @@
 		aria-multiline="true"
 		aria-label={t('notes.body')}
 		spellcheck="true"
-		oninput={changed}
+		oninput={() => {
+			typedBox();
+			changed();
+		}}
+		oncompositionstart={() => (composing = true)}
+		oncompositionend={() => (composing = false)}
+		onmousedown={(e) => boxAt(e) && e.preventDefault()}
 		onblur={() => {
 			if (readonly) return;
 			colourCode();
@@ -1678,6 +1881,8 @@
 	}
 
 	.page {
+		--tick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 12.5l4 4 8-9'/%3E%3C/svg%3E");
+
 		/* Et token eller en URL er ét ord, der er bredere end skærmen. Uden det her
 		   får siden en vandret rullebjælke, og teksten forsvinder ud til højre. */
 		overflow-wrap: anywhere;
@@ -1814,6 +2019,58 @@
 
 	.page :global(li) {
 		margin-bottom: var(--s1);
+	}
+
+	/* Boksen ligger i listens rende, hvor punktet ellers står, og i samme form som på en
+	   opgave. Feltet, der kan rammes, er hele renden og linjens højde. */
+	.page :global(li.check) {
+		position: relative;
+		list-style: none;
+	}
+
+	.page :global(li.check)::before {
+		content: '';
+		position: absolute;
+		top: 0;
+		left: -2em;
+		width: 2em;
+		height: 1.55em;
+		cursor: pointer;
+	}
+
+	.page :global(li.check)::after {
+		content: '';
+		position: absolute;
+		pointer-events: none;
+		top: calc((1.55em - 1.15em) / 2);
+		left: -1.8em;
+		width: 1.15em;
+		height: 1.15em;
+		border: 1.5px solid var(--check-line);
+		border-radius: var(--radius-check);
+	}
+
+	.page :global(li.check[data-done='true'])::after {
+		border-color: var(--accent);
+		background: var(--accent);
+	}
+
+	/* Fluebenet, som en maske, så det har temaets farve. */
+	.page :global(li.check[data-done='true'])::before {
+		z-index: 1;
+		background: var(--accent-ink);
+		-webkit-mask: var(--tick) 0.2em 50% / 1.15em 1.15em no-repeat;
+		mask: var(--tick) 0.2em 50% / 1.15em 1.15em no-repeat;
+	}
+
+	/* Gjort træder tilbage. Kun punktets egen tekst: det, der ligger under det, kan
+	   stadig mangle. */
+	.page :global(li.check[data-done='true']) {
+		color: var(--ink-faint);
+	}
+
+	.page :global(li.check[data-done='true'] li:not([data-done='true'])) {
+		color: var(--ink);
 	}
 
 	/* Et billede fylder sin egen bredde og ikke mere. Et foto fra en telefon er

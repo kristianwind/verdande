@@ -145,6 +145,7 @@ Apple Reminders, forward mail into it, and add it to Claude as a connector.
 | Calendar subscriptions: ICS and webcal, several per person | Done, tested |
 | Times on tasks, set by dragging in the week grid | Done, tested |
 | Notes: archive, grouped list, images, source view | Done, tested |
+| Notes: checklists, and several people live in the same note | Done, tested |
 | Update notice for administrators | Done, tested |
 | Personal API tokens | Done, tested |
 | OpenAPI 3.1 spec, checked against the router | Done, tested |

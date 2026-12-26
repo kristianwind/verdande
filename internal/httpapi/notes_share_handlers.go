@@ -278,6 +278,7 @@ func (s *Server) handleShareNote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.notifyNoteShared(r, n, req.UserID)
+	s.noteChanged(r.Context(), "", n.ID)
 
 	// Og det, noten peger på, følger med. Svaret siger hvad — en deling, der stille
 	// tog tre noter mere med, ville være rigtig og alligevel ikke til at overskue.
@@ -377,6 +378,7 @@ func (s *Server) handleUnshareNote(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, r, "unshare note", err)
 		return
 	}
+	s.noteChanged(r.Context(), "", n.ID, chi.URLParam(r, "userID"))
 	// Det, der fulgte med, følger også med tilbage. Regnet forfra: de udledte rækker
 	// skrives om fra bunden, så en note, der stadig kan nås fra en anden deling,
 	// bliver stående, og en, der ikke kan, forsvinder.

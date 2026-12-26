@@ -157,7 +157,11 @@ test('kopien svarer det samme som serveren', async ({ request, playwright, baseU
 		const wrong = [];
 		for (const path of paths) {
 			const [theirs, ours] = [
-				await call('GET', path).catch((e) => ({ refused: e.status })),
+				// `read_only` says who may write, and nothing in the copy can be written in.
+				await call('GET', path).then(
+					(got) => (got?.read_only ? (({ read_only: _, ...rest }) => rest)(got) : got),
+					(e) => ({ refused: e.status })
+				),
 				(() => {
 					try {
 						return answer(copy, path);

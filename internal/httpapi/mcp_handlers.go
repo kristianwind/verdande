@@ -649,6 +649,7 @@ func (s *Server) mcpCreateNote(ctx context.Context, userID string, args json.Raw
 	if err := s.db.SaveNote(ctx, n); err != nil {
 		return nil, err
 	}
+	s.noteChanged(ctx, "", n.ID)
 
 	// The links are reported back rather than left silent. A note whose #tag was
 	// misspelt looks identical to one whose tag landed, and in a chat nobody sees
@@ -666,6 +667,8 @@ func (s *Server) mcpUpdateNote(ctx context.Context, userID string, args json.Raw
 	}
 	_ = json.Unmarshal(args, &params)
 
+	s.noteWrite.Lock()
+	defer s.noteWrite.Unlock()
 	n, err := s.db.Note(ctx, params.NoteID)
 	if err != nil {
 		return nil, err
@@ -688,5 +691,6 @@ func (s *Server) mcpUpdateNote(ctx context.Context, userID string, args json.Raw
 	if err := s.db.SaveNote(ctx, n); err != nil {
 		return nil, err
 	}
+	s.noteChanged(ctx, "", n.ID)
 	return map[string]any{"id": n.ID, "title": n.Title, "links": n.Links}, nil
 }

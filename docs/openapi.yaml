@@ -3449,11 +3449,26 @@ paths:
         with that person as a viewer and tells them. Only the owner's mentions
         share — an editor may write the name, but giving somebody else's note away
         is the owner's alone — and a role already granted is never lowered by one.
+
+
+        Send `base` with `body` when somebody else may be writing in the same note:
+        their changes since `base` are kept and the two are put together, and the
+        answer holds the result. Without it, `body` replaces what is there.
+
+
+        Everybody who can see the note hears `note.changed` with its `id` on the live
+        socket, also when it is made, filed, shared, unshared, archived or deleted.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/NoteInput" }
+            schema:
+              allOf:
+                - { $ref: "#/components/schemas/NoteInput" }
+                - type: object
+                  properties:
+                    base: { type: string, description: "The text `body` was written from." }
+                    client: { type: string, description: "Any word; it comes back in `note.changed`, so a page can tell its own change from others'." }
       responses:
         "200":
           description: OK
@@ -5068,6 +5083,9 @@ components:
         pinned: { type: boolean }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+        read_only:
+          type: boolean
+          description: True when the reader may not write in it. Sent with one note, not in lists.
         shared_with_me:
           type: boolean
           description: >
