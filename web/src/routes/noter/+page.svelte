@@ -15,7 +15,7 @@
 	import { connectivity } from '$lib/connectivity.svelte.js';
 	import { app } from '$lib/stores.svelte.js';
 	import { page } from '$app/stores';
-	import { onMount, untrack } from 'svelte';
+	import { tick, onMount, untrack } from 'svelte';
 	import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
 	import { t, tag } from '$lib/i18n.svelte.js';
 	import { NOTE, startDrag } from '$lib/dnd.js';
@@ -399,6 +399,8 @@
 		const range = event.shiftKey;
 
 		if (!many && !range) {
+			// Det andet klik i et dobbeltklik: noten er allerede åbnet af det første.
+			if (event.detail > 1 && selectedId === note.id) return;
 			picked = new Set();
 			anchor = note.id;
 			open(note);
@@ -423,6 +425,52 @@
 			anchor = note.id;
 		}
 		picked = next;
+	}
+
+	// --- noten i et vindue ---------------------------------------------------------------
+	//
+	// Et dobbeltklik løfter noten ud af siden og op i et vindue midt i appen. Det er den
+	// samme rude, der flytter sig, og ikke en editor mere: markøren, fortryd og det, der
+	// ikke er gemt endnu, følger derfor med begge veje.
+
+	let windowed = $state(false);
+	let editorPane = $state(null);
+	const inWindow = $derived(windowed && !!selectedId);
+
+	// Slettet, arkiveret eller lukket: den næste note begynder i ruden igen.
+	$effect(() => {
+		if (!selectedId) windowed = false;
+	});
+
+	/** Ikke på en telefon, heller ikke når den ligger ned: der fylder noten hele skærmen. */
+	const roomForWindow = () =>
+		window.matchMedia('(min-width: 701px)').matches &&
+		!window.matchMedia('(pointer: coarse) and (max-height: 500px)').matches;
+
+	async function rowDoubleClick(event, note) {
+		if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+		if (selectedId !== note.id || !roomForWindow()) return;
+		windowed = true;
+		await tick();
+		editorPane?.focus();
+	}
+
+	async function closeWindow() {
+		windowed = false;
+		await tick();
+		document.querySelector('.notes .row.on')?.focus({ preventScroll: true });
+	}
+
+	/** Escape lukker det øverste. Forslagslisten, delingen, et billede og en opgave ligger
+	 *  over vinduet og tager den først. */
+	function onEscape(event) {
+		if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+		if (shareOpen) {
+			shareOpen = false;
+			return;
+		}
+		if (!inWindow || app.detailId) return;
+		if (event.target === document.body || editorPane?.contains(event.target)) closeWindow();
 	}
 
 	/** Arkivér, tag frem igen, eller slet — for det, der er markeret. */
@@ -1082,7 +1130,11 @@
 		try {
 			await api.deleteNote(note.id);
 			notes = notes.filter((n) => n.id !== note.id);
-			if (selected?.id === note.id) open(notes[0] ?? null);
+			if (selected?.id === note.id) {
+				// Den næste note vises i ruden. Vinduet var til den, der er væk.
+				windowed = false;
+				open(notes[0] ?? null);
+			}
 		} catch (e) {
 			app.toast(humanMessage(e));
 		}
@@ -1173,16 +1225,14 @@
 
 <svelte:window
 	onclick={onShareOutside}
-	onkeydown={(e) => {
-		if (e.key === 'Escape' && shareOpen) shareOpen = false;
-	}}
+	onkeydown={onEscape}
 />
 
 <!-- `has-note` drives the phone layout: one column, showing the list until a note
      is opened and the editor once one is. On a wide screen both are always up and
      the class does nothing. -->
 <div class="notes" class:has-note={selectedId}>
-	<aside>
+	<aside inert={inWindow}>
 		<div class="head">
 			<h1>{t('notes.title')}</h1>
 			<div class="tools">
@@ -1311,6 +1361,7 @@
 										class:on={selectedId === note.id && !picked.size}
 										class:picked={picked.has(note.id)}
 										onclick={(e) => rowClick(e, note)}
+										ondblclick={(e) => rowDoubleClick(e, note)}
 										draggable="true"
 										ondragstart={(e) => onDragStart(e, note)}
 										ondragend={() => (dragging = null)}
@@ -1381,7 +1432,24 @@
 		{/if}
 	</aside>
 
-	<section class="editor">
+	{#if inWindow}
+		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+		<div class="veil" onclick={closeWindow}></div>
+	{/if}
+	<section
+		class="editor"
+		class:windowed={inWindow}
+		bind:this={editorPane}
+		role={inWindow ? 'dialog' : undefined}
+		aria-modal={inWindow ? 'true' : undefined}
+		aria-label={inWindow ? selected?.title || t('notes.untitled') : undefined}
+		tabindex={inWindow ? -1 : undefined}
+	>
+		{#if inWindow}
+			<button class="shut" onclick={closeWindow} aria-label={t('detail.close')} title={t('detail.close')}>
+				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+			</button>
+		{/if}
 		{#if selectedId}
 			<!-- Keyed on the id, which is set the instant a row is tapped — not on the
 			     loaded note, which arrives a moment later. On a phone that moment was the
@@ -2183,6 +2251,70 @@
 		 * ikke bare en kant — clamp holder den mellem en rimelig mindste og en, der
 		 * ikke bliver til et vindue med tekst i midten. */
 		padding: var(--s4) clamp(var(--s4), 3.5%, var(--s6));
+	}
+
+	/* Noten i et vindue. Under beskederne (60) og en åben opgave (70), over alt andet.
+	   Kun hvor der er plads til to spalter; ellers fylder noten allerede skærmen. */
+	.veil {
+		display: none;
+	}
+
+	@media (min-width: 701px) {
+		.veil {
+			display: block;
+			position: fixed;
+			inset: 0;
+			z-index: 54;
+			background: rgb(0 0 0 / 0.4);
+			animation: appear var(--medium) var(--ease-out);
+		}
+
+		.editor.windowed {
+			position: fixed;
+			z-index: 55;
+			inset: 0;
+			margin: auto;
+			width: min(920px, calc(100vw - 2 * var(--s5)));
+			height: min(860px, calc(100dvh - 2 * var(--s5)));
+			border-radius: var(--radius-lg);
+			box-shadow: var(--shadow-lg);
+			outline: 0;
+			/* Kun gennemsigtighed: en transform ville fange billedet i fuld størrelse. */
+			animation: appear var(--medium) var(--ease-out);
+		}
+	}
+
+	@keyframes appear {
+		from {
+			opacity: 0;
+		}
+	}
+
+	.shut {
+		position: absolute;
+		top: var(--s4);
+		right: var(--s4);
+		z-index: 1;
+		display: grid;
+		place-items: center;
+		width: 32px;
+		height: 32px;
+		border-radius: var(--radius-sm);
+		color: var(--ink-muted);
+	}
+
+	.shut:hover {
+		background: var(--nav-hover-bg);
+		color: var(--ink);
+	}
+
+	.shut svg {
+		width: 18px;
+		height: 18px;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 2;
+		stroke-linecap: round;
 	}
 
 	/* Everything below exists to keep two layers in lockstep. The shared rules are
