@@ -27,6 +27,8 @@
  * source program has.
  */
 
+import { linkify } from './linkify.js';
+
 const BLOCKS = [
 	{ style: 'title', tag: 'h1', prefix: '# ' },
 	{ style: 'heading', tag: 'h2', prefix: '## ' },
@@ -75,6 +77,8 @@ const IMAGE = /!\[([^\]]*)\]\((\/api\/v1\/attachments\/[0-9a-f-]+)\)/g;
 // links on one line stay two.
 const NOTELINK = /\[\[([^\]\n]+?)\]\]/g;
 const MARK = "\u0000";
+// Hvad en adresse ikke må læses ind i: det, der allerede er løftet ud, og kode.
+const CLOSED = new RegExp(`(${MARK}\\d+${MARK}|\`[^\`]+\`)`);
 
 /** Inline marks, innermost first so a bold word inside italics survives both. */
 function inlineToHtml(text) {
@@ -104,6 +108,25 @@ function inlineToHtml(text) {
 				`<a class="notelink" data-note="${attr(title)}" contenteditable="false">${escapeHtml(title)}</a>`
 			)
 	);
+
+	// En adresse står som sig selv i filen og er et link på skærmen. Løftet ud som de
+	// andre, så en stjerne i den ikke bliver til kursiv.
+	lifted = lifted
+		.split(CLOSED)
+		.map((part, i) =>
+			i % 2
+				? part
+				: linkify(part)
+						.map(({ text, href }) =>
+							href
+								? lift(
+										`<a href="${attr(href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(text)}</a>`
+									)
+								: text
+						)
+						.join('')
+		)
+		.join('');
 
 	const marked = escapeHtml(lifted)
 		.replace(/&lt;u&gt;(.+?)&lt;\/u&gt;/g, '<u>$1</u>')
@@ -269,7 +292,14 @@ function inlineToMarkdown(node) {
 		return `[[${node.getAttribute('data-note') ?? node.textContent}]]`;
 	}
 
-	const inner = [...node.childNodes].map(inlineToMarkdown).join('');
+	let inner = [...node.childNodes].map(inlineToMarkdown).join('');
+	// Et mellemrum lige op ad et link skriver browseren som et hårdt mellemrum, fordi det
+	// står yderst i sin egen tekstknude. Der blev tastet et almindeligt.
+	if (node.tagName !== 'CODE') {
+		inner = inner
+			.replace(/((?:https?:\/\/|www\.)\S*)\u00a0/gi, '$1 ')
+			.replace(/\u00a0(?=https?:\/\/|www\.)/gi, ' ');
+	}
 	switch (node.tagName) {
 		// Et billede har ingen tekst i sig, så uden det her læses det som ingenting
 		// — og den første gemning ville tage hvert billede ud af noten uden at

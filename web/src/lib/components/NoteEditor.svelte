@@ -16,6 +16,8 @@
 	import { tick } from 'svelte';
 	import { markdownToHtml, htmlToMarkdown, blockText } from '$lib/richtext.js';
 	import { follow, revise as reviseBlocks } from '$lib/revise.js';
+	import { linkUp, hrefOf } from '$lib/notelinks.js';
+	import { open as openLink } from '$lib/linkopen.js';
 	import { highlight, guessLanguage } from '$lib/highlight.js';
 	import { t } from '$lib/i18n.svelte.js';
 	import { app } from '$lib/stores.svelte.js';
@@ -583,6 +585,47 @@
 		}
 	}
 
+	// --- adresser ------------------------------------------------------------------------
+
+	/** Links, hvor der er skrevet eller indsat en adresse. Se $lib/notelinks.js. */
+	let linking = false;
+	function linkWhileTyping(root) {
+		if (linking || composing || !root) return;
+		linking = true;
+		try {
+			linkUp(root, { typing: true });
+		} finally {
+			linking = false;
+		}
+	}
+
+	/** Et mellemrum afslutter en adresse. */
+	function typedLink() {
+		const selection = window.getSelection();
+		const node = selection?.anchorNode;
+		if (node?.nodeType !== Node.TEXT_NODE || !selection.isCollapsed) return;
+		if (/\s/.test(node.data[selection.anchorOffset - 1] ?? '')) linkWhileTyping(currentBlock());
+	}
+
+	/** Hvor musen sidst blev trykket ned. */
+	let pressed = { x: 0, y: 0 };
+
+	/** Et link ud af noten. I en note, der kun kan læses, følger browseren det selv. */
+	function followLink(event, link) {
+		if (readonly) return;
+		// Er der markeret noget, eller har musen flyttet sig, var det ikke et tryk.
+		const moved = Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > 4;
+		if (event.shiftKey || (event.detail && moved) || !window.getSelection()?.isCollapsed) return;
+		const href = hrefOf(link);
+		if (!href) return;
+		event.preventDefault();
+		openLink(href);
+	}
+
+	/** En finger på et link åbner det. Den skal ikke også kalde tastaturet frem. */
+	const tapsLink = (event) =>
+		!!event.target.closest?.('a[href]') && window.matchMedia('(pointer: coarse)').matches;
+
 	// --- en ny udgave udefra ------------------------------------------------------------
 
 	/** Midt i et tegn, der bygges op af flere tryk. Teksten må ikke røres imens. */
@@ -929,6 +972,8 @@
 			onopennote?.(link.getAttribute('data-note') ?? link.textContent);
 			return;
 		}
+		const address = event.target.closest?.('a[href]');
+		if (address) return followLink(event, address);
 		// Et billede i en note er et billede, man har indsat for at kunne se det. I
 		// arket er det skaleret ned til spaltens bredde — et foto fra en telefon er
 		// fire tusind pixels bredt — så det, man kigger på, er et miniaturebillede,
@@ -1219,6 +1264,7 @@
 			setTimeout(() => {
 				if (isCheck(item)) splitCheck(item);
 				keepTitleFirst(block);
+				linkWhileTyping(editor);
 				changed();
 			}, 0);
 			return;
@@ -1308,6 +1354,7 @@
 		event.preventDefault();
 		const text = event.clipboardData?.getData('text/plain') ?? '';
 		document.execCommand('insertText', false, text);
+		linkWhileTyping(editor);
 		changed();
 	}
 
@@ -1480,15 +1527,22 @@
 		aria-label={t('notes.body')}
 		spellcheck="true"
 		oninput={() => {
+			if (linking) return;
 			typedBox();
+			typedLink();
 			changed();
 		}}
 		oncompositionstart={() => (composing = true)}
 		oncompositionend={() => (composing = false)}
-		onmousedown={(e) => boxAt(e) && e.preventDefault()}
+		onmousedown={(e) => {
+			pressed = { x: e.clientX, y: e.clientY };
+			if (boxAt(e) || tapsLink(e)) e.preventDefault();
+		}}
 		onblur={() => {
 			if (readonly) return;
 			colourCode();
+			// Skifter man vindue, har editoren stadig markøren, og den skal blive stående.
+			linkUp(editor, { caret: document.activeElement === editor });
 			onsave?.();
 		}}
 		onkeyup={() => {
@@ -2085,7 +2139,7 @@
 
 	/* A note link reads as a link: the accent colour, underlined on hover, and a
 	   pointer so it is plainly something to click rather than to edit. */
-	.page :global(a.notelink) {
+	.page :global(a) {
 		color: var(--accent);
 		text-decoration: none;
 		cursor: pointer;
@@ -2093,6 +2147,17 @@
 	}
 	.page :global(a.notelink:hover) {
 		text-decoration: underline;
+	}
+
+	/* En adresse. Stregen er en kant og ikke text-decoration: i et felt, man skriver i,
+	   læser browseren det som understreget tekst og kan skrive det med over i noten. */
+	.page :global(a[href]) {
+		border-bottom: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+		border-radius: 0;
+		overflow-wrap: anywhere;
+	}
+	.page :global(a[href]:hover) {
+		border-bottom-color: var(--accent);
 	}
 
 	.page :global(blockquote) {
