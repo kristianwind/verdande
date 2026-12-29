@@ -18,13 +18,16 @@
 // sentence owns rather than part of the URL, so the run stops before it. A `)`
 // is only dropped when the URL holds no `(` of its own — Wikipedia-style links
 // carry balanced parentheses that belong to the address.
-const URL_RE = /\b(?:https?:\/\/|www\.)[^\s<>]+/gi;
+//
+// `**`, `~~` and `](` end it too: they are Markdown around an address in a note, and
+// no address has them in it.
+const URL_RE = /\b(?:https?:\/\/|www\.)(?:(?!\*\*|~~|\]\()[^\s<>])+/gi;
 
 function trimTrailing(url) {
 	let end = url.length;
 	while (end > 0) {
 		const ch = url[end - 1];
-		if ('.,;:!?"\''.includes(ch)) {
+		if ('.,;:!?"\'*~'.includes(ch)) {
 			end--;
 			continue;
 		}
@@ -51,12 +54,13 @@ export function linkify(text) {
 
 	for (const match of value.matchAll(URL_RE)) {
 		const raw = trimTrailing(match[0]);
-		if (!raw) continue;
+		const href = /^www\./i.test(raw) ? `https://${raw}` : raw;
+		// "https://" and "www..." are the beginning of an address and not one.
+		if (!/^https?:\/\/[^/]/i.test(href)) continue;
 		const start = match.index;
 
 		if (start > last) runs.push({ text: value.slice(last, start) });
 
-		const href = raw.startsWith('www.') ? `https://${raw}` : raw;
 		runs.push({ text: raw, href });
 		last = start + raw.length;
 	}

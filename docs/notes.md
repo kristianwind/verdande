@@ -59,6 +59,11 @@ Each one carries a **Copy** button in its corner.
 
 ## Linking
 
+A web address is a link: anything beginning with `http://`, `https://` or `www.`,
+typed or pasted. Click it and it opens, in the browser you chose under settings.
+In the file it is the address and nothing else. "example.com" on its own is left
+as text, and so is an address in code.
+
 Three kinds of reference, parsed out of the text as you write it:
 
 | You type | It means |
