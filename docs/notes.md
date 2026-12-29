@@ -35,6 +35,13 @@ get it back.
 Press the source button in the toolbar to see the note as the file it is. Edits there are edits to the
 note.
 
+### In a window
+
+Double-click a note in the list and it opens in a window over the app, with the
+rest dimmed behind it. It is the same note in the same editor, so nothing is lost
+going in or out. Escape, the cross or a click outside puts it back. Not on a
+phone, where a note already fills the screen.
+
 ### Pictures
 
 Paste one, or drag it onto the note. It is stored with the note and travels with

@@ -1647,9 +1647,11 @@
 	</div>
 {/if}
 
+<!-- På vej ned og ikke op, så billedet lukker før det, det ligger over. -->
 <svelte:window
-	onkeydown={(e) => {
+	onkeydowncapture={(e) => {
 		if (showing && e.key === 'Escape') {
+			e.preventDefault();
 			e.stopPropagation();
 			closeImage();
 		}
