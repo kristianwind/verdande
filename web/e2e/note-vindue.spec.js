@@ -93,6 +93,22 @@ test('krydset, et klik udenfor og sletning lukker vinduet @forms', async ({ page
 	await expect(vindue(page)).toHaveCount(0);
 });
 
+test('vinduet følger højden på appen @forms', async ({ page }) => {
+	await raekke(page, 'Vindue et').dblclick();
+	await expect(vindue(page)).toBeVisible();
+	for (const height of [1400, 600]) {
+		await page.setViewportSize({ width: 1200, height });
+		// 24 pixels luft foroven og forneden, uanset hvor høj appen er.
+		await expect
+			.poll(async () => {
+				const box = await vindue(page).boundingBox();
+				return [Math.round(box.y), Math.round(box.height)];
+			})
+			.toEqual([24, height - 48]);
+		await expect(vindue(page).getByRole('button', { name: 'Gem', exact: true })).toBeInViewport();
+	}
+});
+
 test('Escape lukker det øverste først', async ({ page }) => {
 	await raekke(page, 'Vindue et').dblclick();
 	await expect(tekst(page)).toContainText('første');
