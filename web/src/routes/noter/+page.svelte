@@ -79,23 +79,44 @@
 
 	// --- listen i grupper ----------------------------------------------------------
 	//
-	// Listen føltes tæt, og grunden var ikke afstanden mellem rækkerne: hver række
-	// sagde tre ting, og to af dem gentog sig selv nedad. Datoen stod på hver eneste
-	// række — også når tyve noter deler dag — og projektet fik en linje for sig selv.
-	// Tre linjer pr. note, gange tolv hundrede.
+	// Én linje pr. note: hvad den hedder, og hvornår. Begyndelsen af teksten stod der
+	// også, og den gjorde listen dobbelt så lang uden at gøre det lettere at finde noget
+	// i den. Den viste desuden adgangskoder og numre til alle, der så med på skærmen.
 	//
-	// Gentagelserne flyttes derhen, hvor de siger noget. Datoen bliver til
-	// overskriften over en gruppe, og så forsvinder den fra rækken; projektet bliver
-	// en lille mærkat ude til højre. Noten går fra tre linjer til to, og luften
-	// kommer af, at der er mindre at skrive — ikke af at listen bliver længere.
+	// Det nyeste står åbent. Resten er foldet sammen, en linje pr. måned og derefter pr.
+	// år, så hele arkivet kan ses på én gang.
 
-	/** Grupper, der er foldet sammen. Kun i denne session. */
+	/** Grupper, der ellers står åbne, og som er foldet sammen. Kun i denne session: en
+	 *  liste, der åbner uden sine nyeste noter, ser tom ud. */
 	let folded = $state(new Set());
 
-	function toggleGroup(key) {
-		const next = new Set(folded);
-		next.has(key) ? next.delete(key) : next.add(key);
-		folded = next;
+	/** Ældre grupper, der er foldet ud. Det huskes, på den her enhed. */
+	const OPENED = 'notes.opened';
+	let opened = $state(new Set());
+	$effect(() => {
+		try {
+			opened = new Set(JSON.parse(localStorage.getItem(OPENED) ?? '[]'));
+		} catch {
+			// Noget andet har skrevet i den. Så begynder den forfra.
+		}
+	});
+
+	const isOpen = (group) => (group.old ? opened.has(group.key) : !folded.has(group.key));
+
+	/** Den åbne note vises, også når dens gruppe er foldet sammen: man skal altid kunne
+	 *  se, hvor man er. */
+	const shownIn = (group) =>
+		isOpen(group) ? group.notes : group.notes.filter((n) => n.id === selectedId);
+
+	function toggleGroup(group) {
+		const next = new Set(group.old ? opened : folded);
+		next.has(group.key) ? next.delete(group.key) : next.add(group.key);
+		if (!group.old) {
+			folded = next;
+			return;
+		}
+		opened = next;
+		localStorage.setItem(OPENED, JSON.stringify([...next]));
 	}
 
 	/**
@@ -107,39 +128,45 @@
 	 */
 	const groupDate = (note) => (order === 'created' ? note.created_at : note.updated_at);
 
+	/** Så mange noter står altid åbne, også når der ikke er skrevet i en uge. */
+	const RECENT = 5;
+
 	/**
-	 * Hvad en gruppe hedder. I dag, i går, denne uge — og derefter måneden.
+	 * Hvilken gruppe en note hører til, som nummer `index` i rækkefølgen.
 	 *
-	 * Nøglen og etiketten er to ting: etiketten er sproget, og nøglen er den, der
-	 * afgør om to noter hører sammen. Måneden som nøgle må bære året med sig, eller
-	 * ville august 2026 og august 2025 blive én bunke.
+	 * Den seneste uge samlet, de seneste tre måneder hver for sig, resten af det år og
+	 * derefter ét år ad gangen. Nøglen og etiketten er to ting: etiketten er sproget, og
+	 * nøglen afgør, om to noter hører sammen.
 	 */
-	function bucketOf(note) {
+	function bucketOf(note, index) {
 		if (order === 'title') {
-			// Sorteret på navn er der ingen dato at gruppere på, så det bliver
-			// forbogstavet — og datoen kommer tilbage i rækken, hvor den så er den
-			// eneste, der siger noget.
+			// Sorteret på navn er der ingen dato at gruppere på, så det bliver forbogstavet.
 			const first = (note.title || '').trim().charAt(0).toUpperCase();
 			const letter = /\p{L}|\p{N}/u.test(first) ? first : '#';
 			return { key: 'a-' + letter, label: letter };
 		}
 
 		const at = new Date(groupDate(note));
-		if (Number.isNaN(at.getTime())) return { key: 'ukendt', label: t('notes.groupUnknown') };
-
+		const known = !Number.isNaN(at.getTime());
 		const now = new Date();
-		const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-		const days = Math.floor((midnight - new Date(at.getFullYear(), at.getMonth(), at.getDate())) / 86400000);
+		const weekAgo = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6);
+		if (index < RECENT || (known && at >= weekAgo)) {
+			return { key: 'seneste', label: t('notes.groupRecent') };
+		}
+		if (!known) return { key: 'ukendt', label: t('notes.groupUnknown'), old: true };
 
-		if (days <= 0) return { key: 'i-dag', label: t('notes.groupToday') };
-		if (days === 1) return { key: 'i-gaar', label: t('notes.groupYesterday') };
-		if (days < 7) return { key: 'ugen', label: t('notes.groupWeek') };
-
-		// Stort forbogstav på måneden: Intl giver "august 2026" på dansk, og en
-		// overskrift begynder med stort.
-		const month = at.toLocaleDateString(tag(), { month: 'long', year: 'numeric' });
-		const label = month.charAt(0).toUpperCase() + month.slice(1);
-		return { key: `m-${at.getFullYear()}-${at.getMonth()}`, label };
+		const year = at.getFullYear();
+		const monthsFrom = new Date(now.getFullYear(), now.getMonth() - 2, 1);
+		if (at >= monthsFrom) {
+			// Intl giver "august 2026" på dansk, og en overskrift begynder med stort.
+			const month = at.toLocaleDateString(tag(), { month: 'long', year: 'numeric' });
+			const label = month.charAt(0).toUpperCase() + month.slice(1);
+			return { key: `m-${year}-${at.getMonth()}`, label, old: true };
+		}
+		// Står nogle af årets måneder for sig, er det her kun resten af det.
+		const label =
+			year === monthsFrom.getFullYear() ? t('notes.groupEarlier', { year }) : String(year);
+		return { key: `y-${year}`, label, old: true };
 	}
 
 	/**
@@ -173,15 +200,16 @@
 		}
 
 		let current = null;
-		for (const note of ordered) {
-			if (note.pinned || note.shared_with_me) continue;
-			const bucket = bucketOf(note);
-			if (!current || current.key !== bucket.key) {
-				current = { key: bucket.key, label: bucket.label, notes: [] };
-				out.push(current);
-			}
-			current.notes.push(note);
-		}
+		ordered
+			.filter((n) => !n.pinned && !n.shared_with_me)
+			.forEach((note, index) => {
+				const bucket = bucketOf(note, index);
+				if (current?.key !== bucket.key) {
+					current = { ...bucket, notes: [] };
+					out.push(current);
+				}
+				current.notes.push(note);
+			});
 		return out;
 	});
 
@@ -409,9 +437,9 @@
 
 		const next = new Set(picked);
 		if (range && anchor) {
-			// Fra ankeret til her, i den rækkefølge listen faktisk står i — ikke i
-			// notens egen, som er en anden, når der er sorteret eller søgt.
-			const ids = ordered.map((n) => n.id);
+			// Fra ankeret til her, som listen står på skærmen. En note i en gruppe, der er
+			// foldet sammen, kommer ikke med: det, man ikke kan se, skal ikke slettes.
+			const ids = groups.flatMap(shownIn).map((n) => n.id);
 			const from = ids.indexOf(anchor);
 			const to = ids.indexOf(note.id);
 			if (from !== -1 && to !== -1) {
@@ -868,78 +896,23 @@
 		selected = note;
 	}
 
-	/**
-	 * The first line or so of a note, without its marks.
-	 *
-	 * The list showed the Markdown as stored — "# Møde med Anders" and "**fed**" —
-	 * which is exactly the thing the editor was built to stop showing. What is
-	 * wanted here is the sentence, not the notation.
-	 */
-	/**
-	 * Uddraget, uden titlen foran.
-	 *
-	 * Titlen *er* første linje — det er hele reglen for, hvad en note hedder — så et
-	 * uddrag, der begynder fra toppen, siger navnet én gang til. Det var svært at se,
-	 * så længe en dato stod imellem dem; nu står de oven på hinanden, og så står der
-	 * "Verdande" og under det "Verdande Forbindelse til connectoren".
-	 */
-	function preview(note) {
-		const body = note.preview ?? note.body ?? '';
-		const nl = body.indexOf('\n');
-		const rest = nl === -1 ? '' : body.slice(nl + 1);
-		// Kun hvis den første linje faktisk *er* titlen. Et uddrag fra serveren er
-		// afkortet, så en lang første linje kan være hele uddraget — og så er der
-		// ikke andet at vise end den.
-		const withoutTitle = plain(rest);
-		return withoutTitle || plain(body);
-	}
-
-	function plain(body) {
-		return (body ?? '')
-			// Et billede har ingen ord i sig. Uden det her stod der
-			// "![](/api/v1/attachments/01a0…" i uddraget af hver note med et foto i,
-			// hvilket er den eneste tekst i listen, ingen har skrevet.
-			.replace(/!\[[^\]]*\]\([^)]*\)/g, '')
-			// Hegnet om en kodeblok, men ikke koden i den.
-			.replace(/^\s*(```|~~~).*$/gm, '')
-			.replace(/^#{1,6}\s+/gm, '')
-			.replace(/^\s*[-*+]\s+(\[[ xX]\](\s+|$))?/gm, '')
-			.replace(/^\s*>\s?/gm, '')
-			.replace(/\*\*([^*]+)\*\*/g, '$1')
-			.replace(/~~([^~]+)~~/g, '$1')
-			.replace(/<\/?u>/g, '')
-			.replace(/`([^`]+)`/g, '$1')
-			.replace(/\*([^*]+)\*/g, '$1')
-			.replace(/\[\[([^\]]+)\]\]/g, '$1')
-			.replace(/\s+/g, ' ')
-			.trim()
-			.slice(0, 90);
-	}
-
-	/**
-	 * Hvornår, uden at gentage overskriften over rækken.
-	 *
-	 * Under "I går" står klokken, under "Seneste uge" dagen og under en måned datoen.
-	 * Hvor overskriften ikke er en dag, står det hele.
-	 */
+	/** Hvornår, så kort som det kan siges: klokken, i går, ugedagen og ellers datoen. */
 	function when(iso, group) {
 		if (!iso) return '';
 		const at = new Date(iso);
 		const now = new Date();
-		const clock = () => at.toLocaleTimeString(tag(), { hour: '2-digit', minute: '2-digit' });
-		if (group.key === 'i-gaar' || at.toDateString() === now.toDateString()) return clock();
-		if (group.key === 'ugen') return at.toLocaleDateString(tag(), { weekday: 'short' });
-
-		const yesterday = new Date(now);
-		yesterday.setDate(now.getDate() - 1);
-		if (at.toDateString() === yesterday.toDateString()) return t('notes.yesterday');
+		const day = (back) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - back);
+		if (at.toDateString() === now.toDateString()) {
+			return at.toLocaleTimeString(tag(), { hour: '2-digit', minute: '2-digit' });
+		}
+		if (at.toDateString() === day(1).toDateString()) return t('notes.yesterday');
+		if (at >= day(6) && at < now) return at.toLocaleDateString(tag(), { weekday: 'short' });
 
 		return at.toLocaleDateString(tag(), {
 			day: 'numeric',
 			month: 'short',
-			...(group.key.startsWith('m-') || at.getFullYear() === now.getFullYear()
-				? {}
-				: { year: 'numeric' })
+			// Gruppen siger allerede året.
+			...(group.old || at.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' })
 		});
 	}
 
@@ -1328,12 +1301,12 @@
 					     forskellen på at rulle og på at lede: man kan altid se, hvilken måned
 					     man er nede i. -->
 					{#if !group.plain}
-						<h3 class="group">
+						<h3 class="group" class:old={group.old}>
 							<!-- Ingen `aria-label`. Den ville erstatte knappens indhold som dens
 							     navn, og knappen *er* overskriften — så overskriften ville hedde
 							     "Fold I dag sammen" i stedet for "I dag". `aria-expanded` siger
 							     tilstanden, som den gør på gruppehovederne i sidebjælken. -->
-							<button onclick={() => toggleGroup(group.key)} aria-expanded={!folded.has(group.key)}>
+							<button onclick={() => toggleGroup(group)} aria-expanded={isOpen(group)}>
 								{group.label}
 								<!-- Mærket efter ordet, så alle overskrifter begynder samme sted. -->
 								{#if group.star}
@@ -1348,12 +1321,14 @@
 									</span>
 								{/if}
 								<span class="count">{group.notes.length}</span>
+								<svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
 							</button>
 						</h3>
 					{/if}
-					{#if !folded.has(group.key)}
+					{@const shown = shownIn(group)}
+					{#if shown.length}
 						<ul>
-							{#each group.notes as note (note.id)}
+							{#each shown as note (note.id)}
 							<li>
 								<div class="rowline">
 									<button
@@ -1366,28 +1341,20 @@
 										ondragstart={(e) => onDragStart(e, note)}
 										ondragend={() => (dragging = null)}
 									>
-										<!-- To linjer: titlen, og under den datoen, begyndelsen og hvor noten
-										     hører til. Det sidste kun, når det siger noget: "Noter" under
-										     hver eneste note var en linje, der stod det samme på. -->
 										<strong>{note.title || t('notes.untitled')}</strong>
-										<span class="preview">
-											<span class="when" title={stamp(note)}>{when(shownDate(note), group)}</span>
-											<span class="snippet">{preview(note)}</span>
-											{#if note.shared_with_me && note.owner}
-												<span class="filed" title={t('notes.sharedBy', { name: note.owner.name })}>
-													<svg viewBox="0 0 16 16" aria-hidden="true">
-														<circle cx="8" cy="6" r="2.3" fill="none" stroke="currentColor" stroke-width="1.4" />
-														<path d="M3.6 13c0-2.5 2-4 4.4-4s4.4 1.5 4.4 4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
-													</svg>
-													<span class="filed-name">{note.owner.name}</span>
-												</span>
-											{:else if note.project_id && projectName(note.project_id)}
-												<span class="filed" title={projectName(note.project_id)}>
-													<span class="dot" style:--dot={projectColour(note.project_id)}></span>
-													<span class="filed-name">{projectName(note.project_id)}</span>
-												</span>
-											{/if}
-										</span>
+										<!-- Hvor den hører til, kun når det siger noget. Projektet er en prik
+										     i sin egen farve; navnet står i boblen og for en skærmlæser. -->
+										{#if note.shared_with_me && note.owner}
+											<span class="filed" title={t('notes.sharedBy', { name: note.owner.name })}>
+												<span class="filed-name">{note.owner.name}</span>
+											</span>
+										{:else if note.project_id && projectName(note.project_id)}
+											<span class="filed" title={projectName(note.project_id)}>
+												<span class="dot" style:--dot={projectColour(note.project_id)}></span>
+												<span class="visually-hidden">{projectName(note.project_id)}</span>
+											</span>
+										{/if}
+										<span class="when" title={stamp(note)}>{when(shownDate(note), group)}</span>
 									</button>
 									<!-- De to knapper ligger oven på rækkens ende, når den er under musen,
 									     og tager ellers ingen plads fra teksten. -->
@@ -1949,10 +1916,10 @@
 	 *
 	 * `contain-intrinsic-size` er gættet på, hvor høj en uset række er. Uden det
 	 * ville rullebjælken tro, at listen er tom, og hoppe, mens man ruller. Tallet er
-	 * målt på en rigtig række: titel plus én linje under den. */
+	 * målt på en rigtig række. */
 	li {
 		content-visibility: auto;
-		contain-intrinsic-size: auto 57px;
+		contain-intrinsic-size: auto 32px;
 	}
 
 	.rowline {
@@ -1961,27 +1928,13 @@
 		align-items: center;
 	}
 
-	/* En hårfin streg fra teksten og ud, og ingen ved den valgte række: dér er fladen
-	   selv grænsen. */
-	li + li .rowline::before {
-		content: '';
-		position: absolute;
-		top: 0;
-		left: var(--s2);
-		right: var(--s2);
-		border-top: 1px solid var(--line);
-	}
-
-	li:has(.row.on, .row.picked) .rowline::before,
-	li:has(.row.on, .row.picked) + li .rowline::before {
-		border-color: transparent;
-	}
-
 	.rowactions {
 		position: absolute;
-		top: 6px;
+		top: 0;
+		bottom: 0;
 		right: 6px;
 		display: flex;
+		align-items: center;
 		gap: 2px;
 	}
 
@@ -2045,22 +1998,64 @@
 		margin-top: var(--s3);
 	}
 
-	/* Mindre og svagere end titlerne under den. Den deler listen op; det er noterne,
-	   der skal læses. */
 	h3.group button {
 		display: flex;
 		align-items: center;
 		gap: var(--s1);
 		width: 100%;
 		padding: var(--s1) var(--s2);
-		font-size: var(--text-xs);
+		font-size: var(--text-sm);
 		font-weight: 600;
-		color: var(--ink-muted);
+		color: var(--accent);
 		border-radius: var(--radius-sm);
 	}
 
-	h3.group button:hover {
+	/* De ældre er linjer i listen og ikke overskrifter over den: samme skrift som
+	   noterne, og en streg imellem, så de læses som et register. */
+	h3.group.old {
+		border-top: 1px solid var(--line);
+	}
+
+	h3.group.old + h3.group.old {
+		margin-top: 0;
+	}
+
+	/* Noterne i en åbnet måned er rykket ind under den. */
+	h3.group.old + ul .row {
+		padding-left: calc(var(--s2) + var(--s3));
+	}
+
+	h3.group.old button {
+		padding-block: var(--s2);
+		font-size: var(--text-base);
+		font-weight: 500;
 		color: var(--ink);
+	}
+
+	h3.group button:hover {
+		background: color-mix(in srgb, var(--ink) 4%, transparent);
+	}
+
+	/* Pilen står altid ved det, der er foldet som udgangspunkt, og ellers kun når den
+	   har noget at sige. */
+	h3.group .chevron {
+		flex: none;
+		width: 14px;
+		height: 14px;
+		fill: none;
+		stroke: var(--ink-muted);
+		stroke-width: 2;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+		transition: transform var(--fast) var(--ease);
+	}
+
+	h3.group:not(.old) button[aria-expanded='true'] .chevron {
+		display: none;
+	}
+
+	h3.group button[aria-expanded='true'] .chevron {
+		transform: rotate(90deg);
 	}
 
 	h3.group .mark {
@@ -2084,17 +2079,21 @@
 
 	h3.group .count {
 		margin-left: auto;
+		font-size: var(--text-sm);
 		font-weight: 400;
+		color: var(--ink-muted);
 		font-variant-numeric: tabular-nums;
 	}
 
 	.row {
-		display: block;
+		display: flex;
+		align-items: center;
+		gap: var(--s2);
 		flex: 1;
 		min-width: 0;
 		text-align: left;
-		padding: var(--s2);
-		border-radius: var(--radius);
+		padding: 5px var(--s2);
+		border-radius: var(--radius-sm);
 		color: var(--ink-muted);
 	}
 
@@ -2113,6 +2112,11 @@
 		.rowactions {
 			position: static;
 			flex: none;
+		}
+
+		/* En finger er bredere end en mus. */
+		.row {
+			min-height: 44px;
 		}
 
 		.star,
@@ -2142,7 +2146,8 @@
 	}
 
 	.row.on strong,
-	.row.on .preview {
+	.row.on .filed,
+	.row.on .when {
 		color: var(--note-on-ink, var(--accent-ink));
 	}
 
@@ -2151,9 +2156,9 @@
 	}
 
 	.row strong {
-		display: block;
+		min-width: 0;
 		font-size: var(--text-base);
-		font-weight: 600;
+		font-weight: 500;
 		line-height: 1.35;
 		color: var(--ink);
 		overflow: hidden;
@@ -2161,43 +2166,28 @@
 		white-space: nowrap;
 	}
 
-	/* Datoen forrest på linje to og venstrestillet, som Apple Noter — ikke skubbet
-	   ud til højre. Tabular-tal, så en søjle af datoer står på lige linjer. */
+	/* Yderst og svagere end titlen. Tal i samme bredde, så datoerne står på linje. */
 	.when {
 		flex: none;
+		margin-left: auto;
+		font-size: var(--text-sm);
 		font-variant-numeric: tabular-nums;
 	}
 
-	/* Linje to er en flex-række: datoen, der ikke krymper, og uddraget, der klippes.
-	   Afkortningen skal stå på uddraget selv — et inline-element klippes ikke af
-	   `overflow: hidden`. */
-	.preview {
-		display: flex;
-		align-items: baseline;
-		gap: 0.5em;
-		min-width: 0;
-		margin-top: 1px;
-		font-size: var(--text-sm);
-		line-height: 1.4;
+	/* Knapperne ligger, hvor datoen står. */
+	@media (hover: hover) {
+		.rowline:hover .row:has(+ .rowactions) .when,
+		.row:has(+ .rowactions .star.on:not(.told)) .when {
+			visibility: hidden;
+		}
 	}
 
-	.snippet {
-		flex: 1;
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-
-	/* Projektet yderst, med den samme farvede prik som i menuen. Prikken bærer farven og
-	   ikke teksten: fem farver som skrift er fem grader af læsbarhed. */
 	.filed {
 		display: flex;
 		align-items: center;
-		gap: 0.35em;
 		flex: none;
 		max-width: 42%;
-		font-size: var(--text-xs);
+		font-size: var(--text-sm);
 	}
 
 	.filed .dot {
@@ -2208,15 +2198,7 @@
 		border-radius: var(--radius-full);
 	}
 
-	.filed svg {
-		flex: none;
-		width: 13px;
-		height: 1em;
-	}
-
 	.filed-name {
-		/* Its baseline and not the icon's bottom edge is what lines up with the text. */
-		align-self: baseline;
 		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
