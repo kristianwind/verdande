@@ -607,11 +607,15 @@
 		if (/\s/.test(node.data[selection.anchorOffset - 1] ?? '')) linkWhileTyping(currentBlock());
 	}
 
+	/** Hvor musen sidst blev trykket ned. */
+	let pressed = { x: 0, y: 0 };
+
 	/** Et link ud af noten. I en note, der kun kan læses, følger browseren det selv. */
 	function followLink(event, link) {
 		if (readonly) return;
-		// Er der markeret noget, var det en markering og ikke et tryk.
-		if (event.shiftKey || !window.getSelection()?.isCollapsed) return;
+		// Er der markeret noget, eller har musen flyttet sig, var det ikke et tryk.
+		const moved = Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > 4;
+		if (event.shiftKey || (event.detail && moved) || !window.getSelection()?.isCollapsed) return;
 		const href = hrefOf(link);
 		if (!href) return;
 		event.preventDefault();
@@ -1530,7 +1534,10 @@
 		}}
 		oncompositionstart={() => (composing = true)}
 		oncompositionend={() => (composing = false)}
-		onmousedown={(e) => (boxAt(e) || tapsLink(e)) && e.preventDefault()}
+		onmousedown={(e) => {
+			pressed = { x: e.clientX, y: e.clientY };
+			if (boxAt(e) || tapsLink(e)) e.preventDefault();
+		}}
 		onblur={() => {
 			if (readonly) return;
 			colourCode();
@@ -2148,6 +2155,10 @@
 		border-bottom: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
 		border-radius: 0;
 		overflow-wrap: anywhere;
+	}
+	/* Uden for Mac trækker Chrome i linket, når man vil markere tekst i det. */
+	.page[contenteditable='true'] :global(a[href]) {
+		-webkit-user-drag: none;
 	}
 	.page :global(a[href]:hover) {
 		border-bottom-color: var(--accent);
