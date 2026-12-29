@@ -2156,10 +2156,6 @@
 		border-radius: 0;
 		overflow-wrap: anywhere;
 	}
-	/* Uden for Mac trækker Chrome i linket, når man vil markere tekst i det. */
-	.page[contenteditable='true'] :global(a[href]) {
-		-webkit-user-drag: none;
-	}
 	.page :global(a[href]:hover) {
 		border-bottom-color: var(--accent);
 	}

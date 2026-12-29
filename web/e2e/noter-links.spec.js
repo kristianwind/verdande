@@ -158,11 +158,18 @@ test('et klik åbner adressen i en ny fane, og en markering gør ikke @forms', a
 	let aabnet = 0;
 	page.on('popup', () => aabnet++);
 	const box = await links(page).boundingBox();
-	await page.mouse.move(box.x + 5, box.y + box.height / 2);
-	await page.mouse.down();
-	await page.mouse.move(box.x + 90, box.y + box.height / 2, { steps: 5 });
-	await page.mouse.up();
+	const y = box.y + box.height / 2;
+	const traek = async (fra) => {
+		await page.mouse.move(box.x + fra, y);
+		await page.mouse.down();
+		await page.mouse.move(box.x + fra + 85, y, { steps: 5 });
+		await page.mouse.up();
+	};
+	await traek(40);
 	expect(await page.evaluate(() => getSelection().toString().length)).toBeGreaterThan(3);
+	// Helt ude ved linjens start markerer Chromium på Linux ingenting, heller ikke i
+	// almindelig tekst. Et træk er stadig ikke et klik.
+	await traek(5);
 	await page.waitForTimeout(300);
 	expect(aabnet).toBe(0);
 });
