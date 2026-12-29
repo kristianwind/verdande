@@ -2275,7 +2275,7 @@
 			inset: 0;
 			margin: auto;
 			width: min(920px, calc(100vw - 2 * var(--s5)));
-			height: min(860px, calc(100dvh - 2 * var(--s5)));
+			height: calc(100dvh - 2 * var(--s5));
 			border-radius: var(--radius-lg);
 			box-shadow: var(--shadow-lg);
 			outline: 0;
