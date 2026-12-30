@@ -3442,12 +3442,17 @@ test('# foreslår et projekt, og titlen følger den første linje', async ({ pag
 	await expect(page.getByRole('button', { name: /Første udkast/ })).toBeVisible();
 
 	// Rewrite the first line; the list has to follow.
-	await ed.click();
-	await page.keyboard.press('ControlOrMeta+Home');
-	for (let i = 0; i < 13; i++) await page.keyboard.press('Shift+ArrowRight');
+	// Markeret direkte. ⌘Home flytter ikke markøren på en Mac, og så blev der skrevet
+	// i brødteksten i stedet.
+	await ed.evaluate((root) => {
+		root.focus();
+		getSelection().selectAllChildren(root.querySelector('h1'));
+	});
 	await page.keyboard.type('Andet udkast');
+	await expect(ed.locator('h1')).toHaveText('Andet udkast');
 	await ed.blur();
-	await expect(page.getByRole('button', { name: /Andet udkast/ })).toBeVisible();
+	await expect(page.locator('.notes .row strong', { hasText: 'Andet udkast' })).toBeVisible();
+	await expect(page.locator('.notes .row strong', { hasText: 'Første udkast' })).toHaveCount(0);
 
 	expect(trouble).toEqual([]);
 });
@@ -4324,9 +4329,9 @@ test('notelisten grupperer favoritter og datoer, også i arkivet', async ({ page
 	}
 	await page.reload();
 
-	// Skrevet i dag, så de står under dagens overskrift.
-	const today = page.getByRole('heading', { name: /^I dag/ });
-	await expect(today, 'der er ingen datogruppe').toBeVisible();
+	// Lige skrevet, så de står under det seneste.
+	const recent = page.getByRole('heading', { name: /^Seneste/ });
+	await expect(recent, 'der er ingen datogruppe').toBeVisible();
 
 	// En favorit får sin egen gruppe. Uden overskriften ligger den bare først, og
 	// der står ikke hvorfor.
@@ -4337,7 +4342,7 @@ test('notelisten grupperer favoritter og datoer, også i arkivet', async ({ page
 	const favourites = page.getByRole('heading', { name: /Favoritter/i });
 	await expect(favourites).toBeVisible();
 
-	// Og den ligger under den, ikke under dagen.
+	// Og den ligger under den, ikke under det seneste.
 	const inFavourites = page
 		.locator('h3.group', { hasText: /Favoritter/i })
 		.locator('+ ul li')
@@ -4401,7 +4406,7 @@ test('notelisten grupperer favoritter og datoer, også i arkivet', async ({ page
 	expect(trouble).toEqual([]);
 });
 
-/** To linjer pr. note: hvor den hører til står der kun, når det siger noget. */
+/** Én linje pr. note: hvor den hører til står der kun, når det siger noget. */
 test('en note viser sit projekt i listen, og en uden projekt viser ingenting', async ({ page }) => {
 	const trouble = watchForTrouble(page);
 	await page.goto('/noter');
@@ -4425,13 +4430,14 @@ test('en note viser sit projekt i listen, og en uden projekt viser ingenting', a
 	await expect(row('Lagt til side').locator('.filed')).toHaveText('Listeprojekt');
 	await expect(row('Uden sted')).toBeVisible();
 	await expect(row('Uden sted').locator('.filed')).toHaveCount(0);
-	// Koden, men ikke hegnet om den.
-	await expect(row('Uden sted').locator('.snippet')).toHaveText('ssh vært');
+	// Teksten i noten står ikke i listen.
+	await expect(row('Uden sted')).not.toContainText('ssh');
 
 	// Den åbne note er fyldt med accentfarven, og kun den.
 	await row('Uden sted').click();
 	await page.mouse.move(0, 0);
-	const fill = (title) => row(title).evaluate((el) => getComputedStyle(el).backgroundColor);
+	const fill = (title) =>
+		row(title).evaluate((el) => getComputedStyle(el.closest('.rowline')).backgroundColor);
 	const accent = await page.evaluate(() => {
 		const el = document.body.appendChild(document.createElement('i'));
 		el.style.background = 'var(--accent)';
@@ -6172,6 +6178,31 @@ test('den runde knap sætter markøren i feltet, så tastaturet kan diktere', as
 	// Og skuffen lukker sig selv, så man ikke står med tastaturet oppe bagefter.
 	await expect(page.locator('.sheet.open')).toHaveCount(0);
 	expect(trouble).toEqual([]);
+});
+
+/** Mikrofonen lå oven på notens Slet-knap. På notesiden står den i topbjælken. */
+test('mikrofonen dækker ikke knapperne under en note @forms', async ({ page }) => {
+	const res = await page.request.post('/api/v1/notes', { data: { body: '# Under mikrofonen' } });
+	const { id } = await res.json();
+	await page.setViewportSize(PHONE);
+	await page.goto('/noter');
+	await page.locator('.notes .row', { hasText: 'Under mikrofonen' }).click();
+	const knap = page.getByRole('button', { name: 'Tal en opgave ind' });
+	for (const viewport of [PHONE, { width: 820, height: 1180 }]) {
+		await page.setViewportSize(viewport);
+		await expect(knap).toHaveCount(1);
+		await expect(knap).toBeInViewport();
+		// `trial` fejler, hvis noget ligger oven på knappen.
+		for (const name of ['Arkivér', 'Slet'])
+			await page.locator('.editor footer').getByRole('button', { name, exact: true }).click({ trial: true });
+	}
+	await knap.click();
+	expect(await page.evaluate(() => !!document.activeElement?.closest('.sheet'))).toBe(true);
+	await page.keyboard.press('Escape');
+	// På en bred skærm er den der ikke, og på opgavesiderne er alt som før.
+	await page.setViewportSize({ width: 1180, height: 820 });
+	await expect(knap).toBeHidden();
+	await page.request.delete(`/api/v1/notes/${id}`);
 });
 
 /**

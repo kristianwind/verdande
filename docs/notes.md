@@ -39,8 +39,10 @@ note.
 
 Double-click a note in the list and it opens in a window over the app, with the
 rest dimmed behind it. It is the same note in the same editor, so nothing is lost
-going in or out. Escape, the cross or a click outside puts it back. Not on a
-phone, where a note already fills the screen.
+going in or out. Escape, the cross or a click outside puts it back.
+
+On a tablet, tap the note twice: it fills the whole screen, upright or on its side,
+and the cross puts it back. Not on a phone, where a note already does.
 
 ### Pictures
 
@@ -147,9 +149,16 @@ sat there addressing somebody who could not see it. The editor suggests names af
 
 ## Finding
 
-The list groups itself: favourites first, then **Today**, **Yesterday**, **This
-week**, and then by month. Sort by created, last touched or name, and the grouping
-follows — sorted by name it groups by first letter instead.
+One line per note: its name, a dot in the project's colour if it has one, and when.
+The text itself is not shown, so a list on a screen somebody else can see does not
+read out what is in the notes.
+
+The list groups itself: favourites first, then **Recent** — the last week, and
+always at least five — and then the older ones folded away, a line for each of the
+last three months, one for the rest of that year and one for every year before.
+Click a line to open it; what you have opened stays open on that device. The note
+you are in is shown even when its group is folded. Sort by created, last touched or
+name, and the grouping follows — sorted by name it groups by first letter instead.
 
 Search finds a word wherever it is:
 

@@ -24,6 +24,10 @@
 	import { app } from '$lib/stores.svelte.js';
 	import { t } from '$lib/i18n.svelte.js';
 
+	/** `raised`: siden har knapper i bunden, så mikrofonen står i topbjælken i stedet.
+	 *  Den kalder `speak()` herunder. */
+	let { raised = false } = $props();
+
 	let open = $state(false);
 	/** Åbnet med mikrofonen: så står der, hvor man trykker for at tale. */
 	let speaking = $state(false);
@@ -58,6 +62,8 @@
 		open = true;
 		box?.focusField();
 	}
+
+	export const speak = () => start(true);
 
 	function close() {
 		open = false;
@@ -101,7 +107,7 @@
 				{@render mic()}
 			</button>
 		</div>
-	{:else}
+	{:else if !raised}
 		<button class="fab" class:away={open} onclick={() => start(true)} aria-label={t('task.speak')}>
 			{@render mic()}
 		</button>
