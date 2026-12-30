@@ -6180,6 +6180,31 @@ test('den runde knap sætter markøren i feltet, så tastaturet kan diktere', as
 	expect(trouble).toEqual([]);
 });
 
+/** Mikrofonen lå oven på notens Slet-knap. På notesiden står den i topbjælken. */
+test('mikrofonen dækker ikke knapperne under en note @forms', async ({ page }) => {
+	const res = await page.request.post('/api/v1/notes', { data: { body: '# Under mikrofonen' } });
+	const { id } = await res.json();
+	await page.setViewportSize(PHONE);
+	await page.goto('/noter');
+	await page.locator('.notes .row', { hasText: 'Under mikrofonen' }).click();
+	const knap = page.getByRole('button', { name: 'Tal en opgave ind' });
+	for (const viewport of [PHONE, { width: 820, height: 1180 }]) {
+		await page.setViewportSize(viewport);
+		await expect(knap).toHaveCount(1);
+		await expect(knap).toBeInViewport();
+		// `trial` fejler, hvis noget ligger oven på knappen.
+		for (const name of ['Arkivér', 'Slet'])
+			await page.locator('.editor footer').getByRole('button', { name, exact: true }).click({ trial: true });
+	}
+	await knap.click();
+	expect(await page.evaluate(() => !!document.activeElement?.closest('.sheet'))).toBe(true);
+	await page.keyboard.press('Escape');
+	// På en bred skærm er den der ikke, og på opgavesiderne er alt som før.
+	await page.setViewportSize({ width: 1180, height: 820 });
+	await expect(knap).toBeHidden();
+	await page.request.delete(`/api/v1/notes/${id}`);
+});
+
 /**
  * En talt opgave kan sætte sin egen alarm.
  *

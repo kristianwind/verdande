@@ -78,6 +78,9 @@
 	 */
 	let standalone = $derived(['/invite', '/reset', '/forbind'].includes($page.url.pathname));
 
+	let onNotes = $derived(/^\/noter(\/|$)/.test($page.url.pathname));
+	let dictate = $state();
+
 	$effect(() => {
 		app.load();
 	});
@@ -355,6 +358,17 @@
 					</svg>
 				</button>
 
+				<!-- På en notes side er bunden fuld af notens egne knapper, og den runde
+				     mikrofon lå oven på Slet. Her dækker den ingenting. -->
+				{#if onNotes && !app.showsUrd}
+					<button class="speak" onclick={() => dictate.speak()} aria-label={t('task.speak')}>
+						<svg viewBox="0 0 24 24" aria-hidden="true">
+							<rect x="9" y="3" width="6" height="11" rx="3" />
+							<path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" />
+						</svg>
+					</button>
+				{/if}
+
 				<Notifications />
 
 				<button
@@ -403,7 +417,7 @@
 		     skal kunne få fokus i samme hug som klikket, ellers åbner iOS ikke
 		     tastaturet. Et `{#if}` her ville tage feltet ud af DOM'en og gøre det
 		     umuligt. Menuen dækker den i stedet, fordi den har højere z-index. -->
-		<DictateSheet />
+		<DictateSheet bind:this={dictate} raised={onNotes} />
 	</div>
 
 	<CommandPalette bind:open={paletteOpen} />
@@ -557,6 +571,7 @@
 	.menu svg,
 	.fold svg,
 	.search svg,
+	.speak svg,
 	.theme svg {
 		width: 18px;
 		height: 18px;
@@ -565,6 +580,17 @@
 		stroke-width: 1.75;
 		stroke-linecap: round;
 		stroke-linejoin: round;
+	}
+
+	/* Kun hvor den runde knap ellers ville være: se DictateSheet. */
+	.speak {
+		display: none;
+		width: 44px;
+		height: 44px;
+		margin-block: -6px;
+		place-items: center;
+		border-radius: var(--radius);
+		color: var(--accent);
 	}
 
 	.search {
@@ -745,7 +771,8 @@
 			display: inline-flex;
 		}
 
-		.search {
+		.search,
+		.speak {
 			display: grid;
 		}
 
