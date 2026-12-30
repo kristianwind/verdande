@@ -141,3 +141,66 @@ test('på en telefon er der intet vindue', async ({ page }) => {
 	await page.getByRole('button', { name: '‹ Noter' }).click();
 	await expect(raekke(page, 'Vindue et')).toBeVisible();
 });
+
+/** En iPad: berøring, ingen mus, og begge retninger. */
+test.describe('på en tablet', () => {
+	test.use({ hasTouch: true, isMobile: true, viewport: { width: 820, height: 1180 } });
+
+	for (const [navn, viewport] of [
+		['højkant', { width: 820, height: 1180 }],
+		['tværs', { width: 1180, height: 820 }]
+	]) {
+		test(`to tryk viser noten i fuld skærm på ${navn} @forms`, async ({ page }) => {
+			await page.setViewportSize(viewport);
+			const et = raekke(page, 'Vindue et');
+			// Kun klik, som på en iPad: ingen dblclick at læne sig op ad.
+			await page.evaluate(() =>
+				window.addEventListener('dblclick', (e) => e.stopImmediatePropagation(), true)
+			);
+
+			await et.tap();
+			await expect(tekst(page)).toContainText('første');
+			await expect(vindue(page)).toHaveCount(0);
+
+			// Farven går under stjernen og arkivknappen, og de kan ses på den.
+			const linje = page.locator('.rowline.on');
+			const maal = await linje.evaluate((el) => {
+				const box = el.getBoundingClientRect();
+				const stjerne = el.querySelector('.star');
+				const s = stjerne.getBoundingClientRect();
+				return {
+					med: s.left >= box.left && s.right <= box.right,
+					fyldt: getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)',
+					synlig: getComputedStyle(stjerne).color === getComputedStyle(el.querySelector('strong')).color
+				};
+			});
+			expect(maal).toEqual({ med: true, fyldt: true, synlig: true });
+
+			// To tryk med god tid imellem er to tryk.
+			await page.waitForTimeout(600);
+			await et.tap();
+			await page.waitForTimeout(600);
+			await expect(vindue(page)).toHaveCount(0);
+
+			await et.tap();
+			await et.tap();
+			await expect(vindue(page)).toBeVisible();
+			await expect
+				.poll(() => vindue(page).boundingBox())
+				.toEqual({ x: 0, y: 0, ...viewport });
+			await expect(tekst(page)).toContainText('første');
+			await expect(vindue(page).getByRole('button', { name: 'Gem', exact: true })).toBeInViewport();
+
+			await vindue(page).getByRole('button', { name: 'Luk' }).tap();
+			await expect(vindue(page)).toHaveCount(0);
+			await expect(raekke(page, 'Vindue to')).toBeVisible();
+		});
+	}
+
+	test('to hurtige tryk på hver sin note er ikke et dobbeltklik', async ({ page }) => {
+		await raekke(page, 'Vindue et').tap();
+		await raekke(page, 'Vindue to').tap();
+		await expect(tekst(page)).toContainText('anden');
+		await expect(vindue(page)).toHaveCount(0);
+	});
+});

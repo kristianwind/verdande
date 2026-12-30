@@ -427,6 +427,7 @@
 		const range = event.shiftKey;
 
 		if (!many && !range) {
+			if (tappedTwice(event, note)) return showInWindow(note);
 			// Det andet klik i et dobbeltklik: noten er allerede åbnet af det første.
 			if (event.detail > 1 && selectedId === note.id) return;
 			picked = new Set();
@@ -475,8 +476,28 @@
 		window.matchMedia('(min-width: 701px)').matches &&
 		!window.matchMedia('(pointer: coarse) and (max-height: 500px)').matches;
 
-	async function rowDoubleClick(event, note) {
+	/**
+	 * To tryk med en finger eller en pen på samme note lige efter hinanden.
+	 *
+	 * På en skærm, man rører ved, kan man ikke regne med `dblclick`, så her måles tiden
+	 * imellem trykkene. Musen har sit eget dobbeltklik, og et klik fra tastaturet har
+	 * `detail` 0: ellers åbnede en Enter, der holdes nede, vinduet.
+	 */
+	let pressedWith = 'mouse';
+	let lastTap = { id: null, at: 0 };
+	function tappedTwice(event, note) {
+		const tap = event.detail > 0 && pressedWith !== 'mouse';
+		const twice = tap && lastTap.id === note.id && event.timeStamp - lastTap.at < 450;
+		lastTap = tap && !twice ? { id: note.id, at: event.timeStamp } : { id: null, at: 0 };
+		return twice && selectedId === note.id;
+	}
+
+	function rowDoubleClick(event, note) {
 		if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+		showInWindow(note);
+	}
+
+	async function showInWindow(note) {
 		if (selectedId !== note.id || !roomForWindow()) return;
 		windowed = true;
 		await tick();
@@ -1330,11 +1351,16 @@
 						<ul>
 							{#each shown as note (note.id)}
 							<li>
-								<div class="rowline">
+								<div
+									class="rowline"
+									class:on={selectedId === note.id && !picked.size}
+									class:picked={picked.has(note.id)}
+								>
 									<button
 										class="row"
 										class:on={selectedId === note.id && !picked.size}
 										class:picked={picked.has(note.id)}
+										onpointerdown={(e) => (pressedWith = e.pointerType)}
 										onclick={(e) => rowClick(e, note)}
 										ondblclick={(e) => rowDoubleClick(e, note)}
 										draggable="true"
@@ -1872,7 +1898,7 @@
 	 * tema, og tre markerede rækker var næsten ikke til at skelne fra tre, der ikke
 	 * var — hvilket er en dårlig ting at være i tvivl om, lige inden man trykker
 	 * Slet. Kanten kan ses uanset tema og uanset hvor lys tonen er. */
-	.row.picked {
+	.rowline.picked {
 		background: var(--accent-sunken);
 		box-shadow: inset 3px 0 0 var(--accent);
 	}
@@ -1926,6 +1952,7 @@
 		position: relative;
 		display: flex;
 		align-items: center;
+		border-radius: var(--radius-sm);
 	}
 
 	.rowactions {
@@ -2095,6 +2122,8 @@
 		padding: 5px var(--s2);
 		border-radius: var(--radius-sm);
 		color: var(--ink-muted);
+		/* To hurtige tryk er et dobbeltklik og ikke en zoom. */
+		touch-action: manipulation;
 	}
 
 	/* Pointer only. On a touch screen a :hover on the tap target costs a tap — iOS
@@ -2102,7 +2131,7 @@
 	   tap opens the note. The row's buttons are shown outright on touch below, since
 	   there is no hover to reveal them. */
 	@media (hover: hover) {
-		.row:hover {
+		.rowline:not(.on, .picked) .row:hover {
 			background: color-mix(in srgb, var(--ink) 4%, transparent);
 		}
 	}
@@ -2130,6 +2159,11 @@
 		.star.on {
 			color: var(--accent);
 		}
+
+		/* Efter et tryk hænger :hover ved på rækken, så farven må ikke afhænge af den. */
+		.rowline.on .rowactions button {
+			color: var(--note-on-ink, var(--accent-ink));
+		}
 	}
 
 	/* The accent on the accent cannot be seen. */
@@ -2139,9 +2173,9 @@
 
 	/* The open note, filled as a selected row is on the Mac. A grey tone was too close to
 	   the one under the pointer to answer "which one am I in" at a glance. Not while notes are being picked: then
-	   only what Delete would take is marked. */
-	.row.on,
-	.row.on:hover {
+	   only what Delete would take is marked. On the whole line and not on the button in it:
+	   on a touch screen the star and the archive button stand beside the text. */
+	.rowline.on {
 		background: var(--note-on-bg, var(--accent));
 	}
 
@@ -2263,6 +2297,27 @@
 			outline: 0;
 			/* Kun gennemsigtighed: en transform ville fange billedet i fuld størrelse. */
 			animation: appear var(--medium) var(--ease-out);
+		}
+	}
+
+	/* En tablet: noten fylder hele skærmen, på højkant og på tværs. Teksten holder sig i
+	   en spalte, der kan læses, og går fri af uret foroven og stregen forneden. */
+	@media (min-width: 701px) and (hover: none) {
+		.editor.windowed {
+			width: 100%;
+			height: 100dvh;
+			border: 0;
+			border-radius: 0;
+			box-shadow: none;
+			padding: calc(var(--s4) + env(safe-area-inset-top)) max(var(--s6), (100vw - 920px) / 2)
+				calc(var(--s4) + env(safe-area-inset-bottom));
+		}
+
+		.editor.windowed .shut {
+			top: calc(var(--s2) + env(safe-area-inset-top));
+			right: max(var(--s2), env(safe-area-inset-right));
+			width: 44px;
+			height: 44px;
 		}
 	}
 

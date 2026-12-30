@@ -39,8 +39,10 @@ note.
 
 Double-click a note in the list and it opens in a window over the app, with the
 rest dimmed behind it. It is the same note in the same editor, so nothing is lost
-going in or out. Escape, the cross or a click outside puts it back. Not on a
-phone, where a note already fills the screen.
+going in or out. Escape, the cross or a click outside puts it back.
+
+On a tablet, tap the note twice: it fills the whole screen, upright or on its side,
+and the cross puts it back. Not on a phone, where a note already does.
 
 ### Pictures
 

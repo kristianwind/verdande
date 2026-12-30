@@ -4436,7 +4436,8 @@ test('en note viser sit projekt i listen, og en uden projekt viser ingenting', a
 	// Den åbne note er fyldt med accentfarven, og kun den.
 	await row('Uden sted').click();
 	await page.mouse.move(0, 0);
-	const fill = (title) => row(title).evaluate((el) => getComputedStyle(el).backgroundColor);
+	const fill = (title) =>
+		row(title).evaluate((el) => getComputedStyle(el.closest('.rowline')).backgroundColor);
 	const accent = await page.evaluate(() => {
 		const el = document.body.appendChild(document.createElement('i'));
 		el.style.background = 'var(--accent)';
